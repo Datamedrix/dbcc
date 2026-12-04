@@ -56,6 +56,8 @@ func (rt *Runtime) ctxMethods() *lua.LTable {
 	m["file_count"] = rt.apiFileCount
 	m["file_info"] = rt.apiFileInfo
 	m["open_file"] = rt.apiOpenFile
+	m["edit_file"] = rt.apiEditFile
+	m["run_file"] = rt.apiRunFile
 	m["history"] = rt.apiHistory
 	t := rt.L.NewTable()
 	for name, f := range m {

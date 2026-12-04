@@ -90,7 +90,7 @@ func TestDefaultsLoad(t *testing.T) {
 		}
 	}
 	// Every command of spec section 8, one file each.
-	if got := strings.Join(names, " "); got != "cat cd cp du edit export grep head help history kill ll ls mv open ps pwd reload tail wc" {
+	if got := strings.Join(names, " "); got != "cat cd cp du edit export grep head help history kill ll ls mv open ps pwd reload source tail wc" {
 		t.Fatalf("defaults: %s", got)
 	}
 	// The export formats (A28), one file each as well.

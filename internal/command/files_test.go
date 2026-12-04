@@ -107,7 +107,7 @@ func TestFileCommands(t *testing.T) {
 		"tail -k id file:" + p:       "tail: -f and -k are not available for files",
 		"cp file:" + p + " x":        "cp: kunden.csv is a file, not a table or view",
 		"mv file:" + p + " x":        "mv: kunden.csv is a file; mv renames tables and views",
-		"edit file:" + p:             "is a file, not a view",
+		"edit -t view file:" + p:     "-t is not available for files",
 		"cat -t view file:" + p:      "is a file, not a view",
 		"ll file:" + dir + "/no.csv": "no such file",
 		"wc file:":                   "a file path is missing",

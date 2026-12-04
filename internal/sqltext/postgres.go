@@ -46,7 +46,7 @@ var (
 
 // Tokenize returns the full token stream of src. Tokens are contiguous and
 // cover src completely.
-func (p *Postgres) Tokenize(src string) []Token { return scanPostgres(src) }
+func (p *Postgres) Tokenize(src string) []Token { return scanPostgres(src, 1) }
 
 // Split returns all statements of src that contain code. The error is
 // always nil.
@@ -79,11 +79,26 @@ func (p *Postgres) StatementAt(src string, pos int) (Statement, bool) {
 }
 
 func splitPostgres(src string) []Statement {
-	toks := scanPostgres(src)
+	return splitPostgresChunk(src, resumeState{line: 1}).stmts
+}
+
+// splitChunk implements chunkSplitter.
+func (p *Postgres) splitChunk(src string, st resumeState) chunkResult {
+	return splitPostgresChunk(src, st)
+}
+
+// splitPostgresChunk splits src, which starts on line st.line outside any
+// statement (st.delimLine is the line of the previous delimiter), and
+// reports the last checkpoint (see chunkResult). At a
+// checkpoint no statement is pending, so the scanner's parenthesis and
+// BEGIN … END state is reset as well.
+func splitPostgresChunk(src string, st resumeState) chunkResult {
+	toks := scanPostgres(src, st.line)
 	var out []Statement
 	start, startLine, lastEnd := -1, 0, 0
 	hasCode := false
-	delimLine := 0
+	delimLine := st.delimLine
+	cut, cutLine, cutDelimLine := 0, 0, 0
 
 	flush := func(end int) {
 		if hasCode {
@@ -96,6 +111,10 @@ func splitPostgres(src string) []Statement {
 		start, hasCode = -1, false
 	}
 	for _, t := range toks {
+		// See splitMySQLChunk for the checkpoint rule.
+		if start < 0 && t.Start > 0 {
+			cut, cutLine, cutDelimLine = t.Start, t.Line, delimLine
+		}
 		switch t.Kind {
 		case TokWhitespace:
 		case TokDelimiter:
@@ -118,7 +137,11 @@ func splitPostgres(src string) []Statement {
 		}
 	}
 	flush(-1)
-	return out
+	res := chunkResult{stmts: out, cut: cut}
+	if cut > 0 {
+		res.next = resumeState{line: cutLine, delimLine: cutDelimLine}
+	}
+	return res
 }
 
 type pgScanner struct {
@@ -135,8 +158,9 @@ type pgScanner struct {
 	idents []string
 }
 
-func scanPostgres(src string) []Token {
-	s := &pgScanner{src: src, line: 1}
+// scanPostgres tokenizes src, numbering lines from line.
+func scanPostgres(src string, line int) []Token {
+	s := &pgScanner{src: src, line: line}
 	for s.pos < len(src) {
 		s.next()
 	}

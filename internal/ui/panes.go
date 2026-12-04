@@ -80,6 +80,7 @@ type StatusInfo struct {
 	Filter   string
 	Hint     string // "sorted within N loaded rows" …
 	Busy     bool
+	Progress string // progress of a long run (source file), shown while busy
 	Message  string // transient message (errors, notes)
 	IsError  bool
 }
@@ -118,7 +119,11 @@ func (s *StatusLine) Set(info StatusInfo) {
 		parts = append(parts, "autocommit")
 	}
 	if info.Busy {
-		parts = append(parts, "running… (F8 cancels)")
+		if info.Progress != "" {
+			parts = append(parts, tview.Escape(info.Progress)+" (F8 stops)")
+		} else {
+			parts = append(parts, "running… (F8 cancels)")
+		}
 	}
 	if info.Rows != "" {
 		parts = append(parts, info.Rows)

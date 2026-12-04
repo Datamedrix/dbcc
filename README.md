@@ -44,6 +44,7 @@ This README is the complete reference. It describes the behaviour as implemented
 - **Row form** to insert and edit records, with NULL/untouched field states, a foreign-key lookup window and server errors mapped back to the offending field.
 - **Export** of the whole result to CSV (delimiter, header, quoting, NULL text, line end, BOM) or JSON – from the grid with `e` (type list, settings, file dialog) or as `export file.csv`. **Export formats are Lua plugins**: your own scripts add formats (Markdown, SQL inserts …) at run time.
 - **Files as data sources:** open CSV files in the result grid (`open`, `ll file:kunden.csv`), with paging, local sort and filter and export; `head`, `tail`, `wc` and `cat` work on files too, headless even without a connection. Reading is done by **Lua import plugins**, so further formats are a script away.
+- **SQL files:** run SQL files of any size – dumps, migrations – streamed statement by statement without opening them (`source`), or load a text file into an editor tab and save it with `Ctrl+S` (`edit file:…`).
 - **Every command is a Lua script.** Your own scripts add commands or replace the built-in ones.
 - **SSH tunnel** built in: pick a `Host` from `~/.ssh/config` in the connection manager; agent, keys, passwords, `ProxyJump` and `known_hosts` checks like OpenSSH.
 - **Headless mode** for scripts and single commands without UI, with exit codes and table/CSV/TSV/JSON output.
@@ -108,7 +109,7 @@ dbcc -p <profile> < file.sql            stdin is not a terminal: run without UI
 | Option | Meaning |
 |---|---|
 | `-p <profile>` | Connection profile. Alternatively the single positional argument (`dbcc prod`); both with different names is an error. |
-| `-f <file>` | Run a SQL script without UI. Cannot be combined with `-c`. |
+| `-f <file>` | Run a SQL script without UI (streamed, statement by statement – very large files too). Cannot be combined with `-c`. |
 | `-c "<text>"` | Run one command (first word is a registered command) or SQL without UI. |
 | `--format table\|csv\|tsv\|json` | Output format of results in headless mode (default `table`). |
 | `--yes` | Answer confirmations with yes (headless). |
@@ -345,11 +346,27 @@ Many terminals handle `Ctrl+Shift+C`/`Ctrl+Shift+V` themselves (copying the term
 | `Alt+E` | Rename the current scratch |
 | `Alt+X` | Close the tab |
 | `Alt+R` | Object tab: restore the source as loaded |
+| `Alt+L` | Load a text file (SQL …) into a file tab (file dialog) |
+| `Ctrl+S` | Save a file tab to its file |
+| `Alt+G` | Run a SQL file without opening it (file dialog, see [Running SQL files](#running-sql-files-source)) |
 
-There are two kinds of tabs:
+There are three kinds of tabs:
 
 - **Scratch tabs** for your own SQL (below).
 - **Object tabs**, opened by `edit` (tree `Enter`/`F4`, or the command line): one per object, titled with the object name. Opening an object that already has a tab focuses it.
+- **File tabs** for a text file from disk, opened with `Alt+L` or `edit file:<path>` (below).
+
+### File tabs
+
+`Alt+L` (or `edit` without an argument on the command line) opens the file dialog in open mode ("Open in editor"). Files with `.sql` and `.txt` are listed first, but any file can be chosen – the extension need not be `.sql`. Directly: `edit file:~/sql/report.sql`; `Ctrl+Space` completes the path after `file:`.
+
+- The tab is titled with the file name. If the file is already open, its tab is focused; unsaved changes are kept.
+- **`Ctrl+S` saves** back to the file. dbcc first writes a temporary file next to it (same permission bits) and then renames it over the original – a failed save never leaves a half-written file. A symbolic link stays a link. If the file was changed from outside since it was loaded, dbcc asks before overwriting.
+- Line endings and BOM are preserved: a CRLF file is shown with LF in the editor and written back with CRLF; a UTF-8 BOM is removed on load and prepended again on save.
+- UTF-8 text files up to **32 MB** are loaded. `edit` refuses larger files (`… is 1.2 GB; the editor loads files up to 32.0 MB — run it with source without opening it`), files that are not UTF-8 and files containing NUL bytes. Run such files with [`source`](#source).
+- `F5`/`F6` run the SQL as in a scratch.
+- A file tab with unsaved changes (`*` in the title) asks when closing (`Alt+X`) and when quitting. File tabs are not restored after a restart.
+- `Ctrl+S` in a scratch says that scratches are saved automatically; in an object tab, that *Run all* saves.
 
 ### Scratches
 
@@ -407,6 +424,18 @@ SQL can also be typed in the command line: if the first word is not a command, t
 - **Each result set gets its own tab.** Procedures returning several result sets (MySQL `CALL`, SQL Server batches with `EXEC` or several `SELECT`s) produce several tabs.
 - The last statement of a run that returns exactly one result set stays **lazily loaded** (paged, see [Result grid](#result-grid)). All other results are buffered up to `max_rows_buffered` (default 10,000); a result cut at that limit is *capped*.
 - No whole-script rollback is promised; on MySQL/MariaDB DDL commits implicitly.
+
+### Running SQL files (`source`)
+
+Large SQL files – dumps, migrations – are run by `source` **without loading them into the editor**: `Alt+G` in the editor or `source` on the command line opens the file dialog ("Run SQL file"); `source ~/dumps/customers.sql` runs directly. Any file can be chosen, not only `.sql`.
+
+- The file is **read statement by statement**. Memory use depends only on the largest single statement, not on the file size; multi-gigabyte dumps run too. Splitting is the same as for *Run all* (`DELIMITER`, `GO n`, dollar quoting …).
+- Everything runs on the main session of the current connection, as with *Run all*. **The run stops at the first error**; the error names the line in the file (`line 56789: …`).
+- The status line shows progress: `source customers.sql · 45 % of 1.2 GB · statement 1234 · line 56789 (F8 stops)`. **`F8`** cancels the running statement and ends the run.
+- The message log does not get a line per statement: successful statements without a result are only counted. Errors, warnings and result sets appear as usual, followed by a summary: `source customers.sql: 12,345 statements ok, 1,234,567 rows affected, 3m12.4s` (or `failed after …` / `stopped (F8) after …`).
+- The statements of the file are **not written to the history**.
+- With `confirm_writes`, dbcc asks **once** for the whole file (`-- all statements of customers.sql (1.2 GB)`), not per statement. In a read-only profile every writing statement is rejected.
+- Without UI: `dbcc -p prod -c "source customers.sql"`. `dbcc -f` and stdin also read their script streamed now (output unchanged, see [Headless mode](#headless-mode-and-scripts)).
 
 ### Statement splitting
 
@@ -643,7 +672,8 @@ Commands that write (`cp`, `mv`, `kill`) show the SQL before running it, ask for
 | [`wc <table\|view\|file:path>`](#wc) | Count rows | no |
 | [`du [table]`](#du) | Data and index size | no |
 | [`cat [-t kind] <object\|file:path>`](#cat) | Structure or source; a file's columns | no |
-| [`edit [-t kind] <object>`](#edit) | Source as a replace script in the editor | no |
+| [`edit [-t kind] [object\|file:path]`](#edit) | Source as a replace script in the editor; a text file into a file tab | no |
+| [`source [file]`](#source) | Run a SQL file without opening it (streamed) | depends on the file |
 | [`cp [-a] <src> <new>`](#cp) | Copy a table | yes |
 | [`mv <table\|view> <new-name>`](#mv) | Rename | yes |
 | [`grep <pattern> [path]`](#grep) | Search names and sources | no |
@@ -787,10 +817,20 @@ The layout comes from `cat.lua` and can be changed without recompiling.
 ### edit
 
 ```text
-edit [-t kind] <object>
+edit [-t kind] [object | file:path]
 ```
 
 Opens a view, procedure, function, trigger, event or materialized view in an editor tab as a script that replaces it (*Run all* saves it). See [Object tabs](#object-tabs-and-replace-scripts). `-t` as for `cat`. Without UI the script is printed (`dbcc -p prod -c "edit calc_total"`).
+
+`edit file:<path>` loads a text file into a [file tab](#file-tabs) that `Ctrl+S` saves; `edit` without an argument chooses the file in the file dialog (like `Alt+L`). Without UI the file is printed.
+
+### source
+
+```text
+source [file]
+```
+
+Runs a SQL file on the current connection without loading it into the editor – streamed, so any size. Without a file it is chosen in the file dialog (like `Alt+G`). Stops at the first error, `F8` cancels; successful statements are counted rather than logged one by one and are not written to the history. Details: [Running SQL files](#running-sql-files-source).
 
 ### cp
 
@@ -1237,6 +1277,9 @@ Fixed: `Up`, `Down`, `PgUp`, `PgDn`, `Home`, `End` move; `Right`/`Left` expand/c
 | `Alt+E` | `rename_scratch` | Rename the current scratch |
 | `Alt+X` | `close_tab` | Close the tab |
 | `Alt+R` | `restore` | Restore an object tab |
+| `Ctrl+S` | `save` | Save a file tab |
+| `Alt+L` | `edit_file` | Load a text file into a file tab (file dialog) |
+| `Alt+G` | `source_file` | Run a SQL file without opening it (file dialog) |
 
 The editing keys are listed under [The editor](#the-editor); they cannot be rebound. Clipboard: `Ctrl+Shift+C` copy, `Ctrl+Shift+X` cut, `Ctrl+Shift+V` paste.
 
@@ -1343,7 +1386,7 @@ In this chapter:
 | `help.lua` | [`help`](#help) | `kill.lua` | [`kill`](#kill) (writes) |
 | `history.lua` | [`history`](#history) | `exporter_csv.lua` | export format `csv` |
 | `exporter_json.lua` | export format `json` | `importer_csv.lua` | import format `csv` |
-| `open.lua` | [`open`](#open) | | |
+| `open.lua` | [`open`](#open) | `source.lua` | [`source`](#source) |
 
 The built-in scripts use only the public API described below – they are the best examples. Without the repository, get them with
 

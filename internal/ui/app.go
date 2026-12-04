@@ -78,6 +78,7 @@ type App struct {
 	mu         sync.Mutex
 	runners    map[*session.Session]*exec.Runner
 	lastDur    time.Duration
+	progress   string // status-line progress of a source run (under mu)
 	lastPath   meta.Path
 	cmdHistory []string
 	histPos    int
@@ -376,6 +377,9 @@ func (a *App) updateStatus() {
 		info.Duration = a.lastDur
 		a.mu.Unlock()
 	}
+	a.mu.Lock()
+	info.Progress = a.progress
+	a.mu.Unlock()
 	a.status.Set(info)
 	p := a.ws.Path()
 	a.cmd.SetLabel(p.String() + " > ")
@@ -745,6 +749,12 @@ func (a *App) editorAction(action string) bool {
 		if tab != nil && tab.Kind == editor.KindObject {
 			tab.Restore()
 		}
+	case "save":
+		a.saveTab(tab)
+	case "edit_file":
+		a.invoke("edit")
+	case "source_file":
+		a.invoke("source")
 	default:
 		return false
 	}
@@ -1046,7 +1056,7 @@ func (a *App) cmdCompleted(text string, _ int, source int) bool {
 func (a *App) requestQuit() {
 	var dirty []string
 	for _, t := range a.editors.Tabs() {
-		if t.Kind == editor.KindObject && t.Dirty() {
+		if t.Kind != editor.KindScratch && t.Dirty() {
 			dirty = append(dirty, t.Title)
 		}
 	}

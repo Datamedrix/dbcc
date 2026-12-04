@@ -23,61 +23,62 @@ func pgTexts(t *testing.T, src string) []string {
 	return out
 }
 
+var postgresSplitTests = []struct {
+	name string
+	src  string
+	want []string
+}{
+	{"empty", "", nil},
+	{"whitespace only", " \n\t\r\n ", nil},
+	{"only comments", "-- a\n/* b /* nested */ */\n", nil},
+	{"only delimiters", ";;\n ; ", nil},
+	{"single no delimiter", "SELECT 1", []string{"SELECT 1"}},
+	{"two on one line", "SELECT 1; SELECT 2;", []string{"SELECT 1", "SELECT 2"}},
+	{"multi-line", "SELECT a,\n  b\nFROM t\n;\n", []string{"SELECT a,\n  b\nFROM t"}},
+	{"semicolon in string", "SELECT 'a;b'; SELECT 2", []string{"SELECT 'a;b'", "SELECT 2"}},
+	{"doubled quote", "SELECT 'it''s;'; SELECT 2", []string{"SELECT 'it''s;'", "SELECT 2"}},
+	{"backslash is literal in standard string", `SELECT 'a\'; SELECT 2`, []string{`SELECT 'a\'`, "SELECT 2"}},
+	{"E string backslash escape", `SELECT E'it\'s;'; SELECT 2`, []string{`SELECT E'it\'s;'`, "SELECT 2"}},
+	{"e string lower case", `SELECT e'\\'; SELECT 2`, []string{`SELECT e'\\'`, "SELECT 2"}},
+	{"E string doubled quote", `SELECT E'a'';b'; SELECT 2`, []string{`SELECT E'a'';b'`, "SELECT 2"}},
+	{"bit hex national unicode strings", `SELECT B'1', X'1;', N'x;', U&'d\0061t;'; SELECT 2`,
+		[]string{`SELECT B'1', X'1;', N'x;', U&'d\0061t;'`, "SELECT 2"}},
+	{"quoted ident", `SELECT "a;b" FROM "t""x;"; SELECT 2`, []string{`SELECT "a;b" FROM "t""x;"`, "SELECT 2"}},
+	{"unicode quoted ident", `SELECT U&"a;b"; SELECT 2`, []string{`SELECT U&"a;b"`, "SELECT 2"}},
+	{"dollar quote", "SELECT $$a;b$$; SELECT 2", []string{"SELECT $$a;b$$", "SELECT 2"}},
+	{"tagged dollar quote", "SELECT $x$ $$; $x$; SELECT 2", []string{"SELECT $x$ $$; $x$", "SELECT 2"}},
+	{"dollar tag with digits and underscore", "SELECT $_t1$;'$_t1$;", []string{"SELECT $_t1$;'$_t1$"}},
+	{"dollar inside identifier is not a quote", "SELECT a$b$c; SELECT 2", []string{"SELECT a$b$c", "SELECT 2"}},
+	{"positional params", "SELECT $1, $2::int; SELECT 2", []string{"SELECT $1, $2::int", "SELECT 2"}},
+	{"function body", "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $body$\nBEGIN\n  RETURN 1;\nEND;\n$body$;\nSELECT f();",
+		[]string{"CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $body$\nBEGIN\n  RETURN 1;\nEND;\n$body$", "SELECT f()"}},
+	{"dash comment", "SELECT 1 -- x;y\n; SELECT 2", []string{"SELECT 1 -- x;y", "SELECT 2"}},
+	{"dash comment without space", "SELECT 1 --x;y\n; SELECT 2", []string{"SELECT 1 --x;y", "SELECT 2"}},
+	{"block comment", "SELECT /* ; */ 1; SELECT 2", []string{"SELECT /* ; */ 1", "SELECT 2"}},
+	{"nested block comment", "SELECT /* a /* b; */ c; */ 1; SELECT 2", []string{"SELECT /* a /* b; */ c; */ 1", "SELECT 2"}},
+	{"leading comment kept", "-- header\nSELECT 1;", []string{"-- header\nSELECT 1"}},
+	{"trailing same-line comment dropped from next", "SELECT 1; -- one\nSELECT 2;", []string{"SELECT 1", "SELECT 2"}},
+	{"comment on own line kept with next", "SELECT 1;\n-- two\nSELECT 2;", []string{"SELECT 1", "-- two\nSELECT 2"}},
+	{"unterminated string", "SELECT 1; SELECT 'abc;\n", []string{"SELECT 1", "SELECT 'abc;"}},
+	{"unterminated dollar", "SELECT 1; SELECT $$abc;", []string{"SELECT 1", "SELECT $$abc;"}},
+	{"unterminated nested comment", "SELECT 1; SELECT /* /* */ x;", []string{"SELECT 1", "SELECT /* /* */ x;"}},
+	{"crlf", "SELECT 1;\r\nSELECT 2;\r\n", []string{"SELECT 1", "SELECT 2"}},
+	{"utf8", "SELECT 'ä;ö', größe FROM t;", []string{"SELECT 'ä;ö', größe FROM t"}},
+	{"semicolon in parentheses (rule)", "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2));\nSELECT 1;",
+		[]string{"CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2))", "SELECT 1"}},
+	{"begin atomic", "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  SELECT CASE WHEN a > 0 THEN 1 END;\n  SELECT a;\nEND;\nSELECT 2;",
+		[]string{"CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  SELECT CASE WHEN a > 0 THEN 1 END;\n  SELECT a;\nEND", "SELECT 2"}},
+	{"or replace procedure begin atomic", "create or replace procedure p() begin atomic insert into t values (1); end; select 1",
+		[]string{"create or replace procedure p() begin atomic insert into t values (1); end", "select 1"}},
+	{"transaction begin splits", "BEGIN; SELECT 1; END; COMMIT;", []string{"BEGIN", "SELECT 1", "END", "COMMIT"}},
+	{"case outside routine", "SELECT CASE WHEN true THEN 1 END; SELECT 2", []string{"SELECT CASE WHEN true THEN 1 END", "SELECT 2"}},
+	{"do block", "DO $$ BEGIN RAISE NOTICE 'x;'; END $$;\nSELECT 1;", []string{"DO $$ BEGIN RAISE NOTICE 'x;'; END $$", "SELECT 1"}},
+	{"unbalanced close paren does not block", "SELECT 1); SELECT 2", []string{"SELECT 1)", "SELECT 2"}},
+	{"jsonb operators", "SELECT d ? 'k', d ?| array['a'], d @> '{}'; SELECT 2", []string{"SELECT d ? 'k', d ?| array['a'], d @> '{}'", "SELECT 2"}},
+}
+
 func TestPostgresSplit(t *testing.T) {
-	tests := []struct {
-		name string
-		src  string
-		want []string
-	}{
-		{"empty", "", nil},
-		{"whitespace only", " \n\t\r\n ", nil},
-		{"only comments", "-- a\n/* b /* nested */ */\n", nil},
-		{"only delimiters", ";;\n ; ", nil},
-		{"single no delimiter", "SELECT 1", []string{"SELECT 1"}},
-		{"two on one line", "SELECT 1; SELECT 2;", []string{"SELECT 1", "SELECT 2"}},
-		{"multi-line", "SELECT a,\n  b\nFROM t\n;\n", []string{"SELECT a,\n  b\nFROM t"}},
-		{"semicolon in string", "SELECT 'a;b'; SELECT 2", []string{"SELECT 'a;b'", "SELECT 2"}},
-		{"doubled quote", "SELECT 'it''s;'; SELECT 2", []string{"SELECT 'it''s;'", "SELECT 2"}},
-		{"backslash is literal in standard string", `SELECT 'a\'; SELECT 2`, []string{`SELECT 'a\'`, "SELECT 2"}},
-		{"E string backslash escape", `SELECT E'it\'s;'; SELECT 2`, []string{`SELECT E'it\'s;'`, "SELECT 2"}},
-		{"e string lower case", `SELECT e'\\'; SELECT 2`, []string{`SELECT e'\\'`, "SELECT 2"}},
-		{"E string doubled quote", `SELECT E'a'';b'; SELECT 2`, []string{`SELECT E'a'';b'`, "SELECT 2"}},
-		{"bit hex national unicode strings", `SELECT B'1', X'1;', N'x;', U&'d\0061t;'; SELECT 2`,
-			[]string{`SELECT B'1', X'1;', N'x;', U&'d\0061t;'`, "SELECT 2"}},
-		{"quoted ident", `SELECT "a;b" FROM "t""x;"; SELECT 2`, []string{`SELECT "a;b" FROM "t""x;"`, "SELECT 2"}},
-		{"unicode quoted ident", `SELECT U&"a;b"; SELECT 2`, []string{`SELECT U&"a;b"`, "SELECT 2"}},
-		{"dollar quote", "SELECT $$a;b$$; SELECT 2", []string{"SELECT $$a;b$$", "SELECT 2"}},
-		{"tagged dollar quote", "SELECT $x$ $$; $x$; SELECT 2", []string{"SELECT $x$ $$; $x$", "SELECT 2"}},
-		{"dollar tag with digits and underscore", "SELECT $_t1$;'$_t1$;", []string{"SELECT $_t1$;'$_t1$"}},
-		{"dollar inside identifier is not a quote", "SELECT a$b$c; SELECT 2", []string{"SELECT a$b$c", "SELECT 2"}},
-		{"positional params", "SELECT $1, $2::int; SELECT 2", []string{"SELECT $1, $2::int", "SELECT 2"}},
-		{"function body", "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $body$\nBEGIN\n  RETURN 1;\nEND;\n$body$;\nSELECT f();",
-			[]string{"CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $body$\nBEGIN\n  RETURN 1;\nEND;\n$body$", "SELECT f()"}},
-		{"dash comment", "SELECT 1 -- x;y\n; SELECT 2", []string{"SELECT 1 -- x;y", "SELECT 2"}},
-		{"dash comment without space", "SELECT 1 --x;y\n; SELECT 2", []string{"SELECT 1 --x;y", "SELECT 2"}},
-		{"block comment", "SELECT /* ; */ 1; SELECT 2", []string{"SELECT /* ; */ 1", "SELECT 2"}},
-		{"nested block comment", "SELECT /* a /* b; */ c; */ 1; SELECT 2", []string{"SELECT /* a /* b; */ c; */ 1", "SELECT 2"}},
-		{"leading comment kept", "-- header\nSELECT 1;", []string{"-- header\nSELECT 1"}},
-		{"trailing same-line comment dropped from next", "SELECT 1; -- one\nSELECT 2;", []string{"SELECT 1", "SELECT 2"}},
-		{"comment on own line kept with next", "SELECT 1;\n-- two\nSELECT 2;", []string{"SELECT 1", "-- two\nSELECT 2"}},
-		{"unterminated string", "SELECT 1; SELECT 'abc;\n", []string{"SELECT 1", "SELECT 'abc;"}},
-		{"unterminated dollar", "SELECT 1; SELECT $$abc;", []string{"SELECT 1", "SELECT $$abc;"}},
-		{"unterminated nested comment", "SELECT 1; SELECT /* /* */ x;", []string{"SELECT 1", "SELECT /* /* */ x;"}},
-		{"crlf", "SELECT 1;\r\nSELECT 2;\r\n", []string{"SELECT 1", "SELECT 2"}},
-		{"utf8", "SELECT 'ä;ö', größe FROM t;", []string{"SELECT 'ä;ö', größe FROM t"}},
-		{"semicolon in parentheses (rule)", "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2));\nSELECT 1;",
-			[]string{"CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); INSERT INTO b VALUES (2))", "SELECT 1"}},
-		{"begin atomic", "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  SELECT CASE WHEN a > 0 THEN 1 END;\n  SELECT a;\nEND;\nSELECT 2;",
-			[]string{"CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  SELECT CASE WHEN a > 0 THEN 1 END;\n  SELECT a;\nEND", "SELECT 2"}},
-		{"or replace procedure begin atomic", "create or replace procedure p() begin atomic insert into t values (1); end; select 1",
-			[]string{"create or replace procedure p() begin atomic insert into t values (1); end", "select 1"}},
-		{"transaction begin splits", "BEGIN; SELECT 1; END; COMMIT;", []string{"BEGIN", "SELECT 1", "END", "COMMIT"}},
-		{"case outside routine", "SELECT CASE WHEN true THEN 1 END; SELECT 2", []string{"SELECT CASE WHEN true THEN 1 END", "SELECT 2"}},
-		{"do block", "DO $$ BEGIN RAISE NOTICE 'x;'; END $$;\nSELECT 1;", []string{"DO $$ BEGIN RAISE NOTICE 'x;'; END $$", "SELECT 1"}},
-		{"unbalanced close paren does not block", "SELECT 1); SELECT 2", []string{"SELECT 1)", "SELECT 2"}},
-		{"jsonb operators", "SELECT d ? 'k', d ?| array['a'], d @> '{}'; SELECT 2", []string{"SELECT d ? 'k', d ?| array['a'], d @> '{}'", "SELECT 2"}},
-	}
-	for _, tt := range tests {
+	for _, tt := range postgresSplitTests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := pgTexts(t, tt.src)
 			if !reflect.DeepEqual(got, tt.want) {

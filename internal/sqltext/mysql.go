@@ -69,7 +69,7 @@ var (
 // TokComment if the argument is invalid) and TokComment for ignored text
 // after the argument.
 func (m *MySQL) Tokenize(src string) []Token {
-	toks := scanMySQL(src)
+	toks := scanMySQL(src, resumeState{line: 1})
 	out := make([]Token, len(toks))
 	for i, t := range toks {
 		out[i] = t.Token
@@ -110,11 +110,29 @@ func (m *MySQL) StatementAt(src string, pos int) (Statement, bool) {
 
 // splitMySQL groups the scanner's tokens into statements.
 func splitMySQL(src string) []Statement {
-	toks := scanMySQL(src)
+	return splitMySQLChunk(src, resumeState{line: 1}).stmts
+}
+
+// splitChunk implements chunkSplitter.
+func (m *MySQL) splitChunk(src string, st resumeState) chunkResult {
+	return splitMySQLChunk(src, st)
+}
+
+// splitMySQLChunk splits src, which starts in state st, and reports the
+// last checkpoint: a token start where no statement is pending, so that
+// splitting can resume there with the delimiter and the line of the
+// previous delimiter then in effect (see chunkResult).
+func splitMySQLChunk(src string, st resumeState) chunkResult {
+	toks, delims := scanMySQLDelims(src, st)
 	var out []Statement
 	start, startLine, lastEnd := -1, 0, 0
 	hasCode := false
-	delimLine := 0 // line of the last delimiter token; 0 = none
+	delimLine := st.delimLine // line of the last delimiter token; 0 = none
+	delim := st.delim
+	if delim == "" {
+		delim = ";"
+	}
+	cut, cutLine, cutDelimLine, cutDelim := 0, 0, 0, ""
 
 	flush := func(end int) {
 		if hasCode {
@@ -137,8 +155,17 @@ func splitMySQL(src string) []Statement {
 		if t.directive {
 			// Only recognised while the buffer holds no code: discard
 			// pending comments.
+			if t.Kind == TokDelimiter {
+				delim = delims[t.Start]
+			}
 			start, hasCode, delimLine = -1, false, 0
 			continue
+		}
+		// A checkpoint needs an empty statement buffer. It must not
+		// depend on the kind of the token at it: that token may be cut
+		// off by the end of the chunk (a "-" that becomes "--").
+		if start < 0 && t.Start > 0 {
+			cut, cutLine, cutDelimLine, cutDelim = t.Start, t.Line, delimLine, delim
 		}
 		switch t.Kind {
 		case TokWhitespace:
@@ -156,7 +183,11 @@ func splitMySQL(src string) []Statement {
 		}
 	}
 	flush(-1)
-	return out
+	res := chunkResult{stmts: out, cut: cut}
+	if cut > 0 {
+		res.next = resumeState{line: cutLine, midLine: !myAtLineStartFrom(src, cut, !st.midLine), delimLine: cutDelimLine, delim: cutDelim}
+	}
+	return res
 }
 
 const mySpaceChars = " \t\r\n\f\v"
@@ -171,16 +202,31 @@ type mysqlScanner struct {
 	pos     int
 	line    int
 	delim   string
+	midLine bool // src[0] is not at the start of a line
 	hasCode bool // current statement buffer contains code
 	toks    []mysqlToken
+	delims  map[int]string // new delimiter by Start of its directive TokDelimiter
 }
 
-func scanMySQL(src string) []mysqlToken {
-	s := &mysqlScanner{src: src, line: 1, delim: ";"}
+// scanMySQL tokenizes src, which starts in state st: on line st.line, with
+// the delimiter st.delim ("" means ";") and no pending code.
+func scanMySQL(src string, st resumeState) []mysqlToken {
+	toks, _ := scanMySQLDelims(src, st)
+	return toks
+}
+
+// scanMySQLDelims is scanMySQL that also returns the delimiter set by each
+// DELIMITER line, keyed by the Start of its TokDelimiter token.
+func scanMySQLDelims(src string, st resumeState) ([]mysqlToken, map[int]string) {
+	delim := st.delim
+	if delim == "" {
+		delim = ";"
+	}
+	s := &mysqlScanner{src: src, line: st.line, delim: delim, midLine: st.midLine}
 	for s.pos < len(src) {
 		s.next()
 	}
-	return s.toks
+	return s.toks, s.delims
 }
 
 func (s *mysqlScanner) emit(kind TokenKind, end int, directive bool) {
@@ -207,7 +253,7 @@ func (s *mysqlScanner) atDelim(i int) bool {
 func (s *mysqlScanner) next() {
 	src, i := s.src, s.pos
 	c := src[i]
-	if !s.hasCode && (c == 'd' || c == 'D') && myAtLineStart(src, i) && s.directive() {
+	if !s.hasCode && (c == 'd' || c == 'D') && myAtLineStartFrom(src, i, !s.midLine) && s.directive() {
 		return
 	}
 	if s.atDelim(i) {
@@ -394,6 +440,10 @@ func (s *mysqlScanner) directive() bool {
 		delim = src[m:argEnd]
 	}
 	if delim != "" && !strings.Contains(delim, `\`) {
+		if s.delims == nil {
+			s.delims = map[int]string{}
+		}
+		s.delims[s.pos] = delim
 		s.emit(TokDelimiter, argEnd, true)
 		s.delim = delim
 	} else {
@@ -447,8 +497,10 @@ func myLineEnd(src string, i int) int {
 	return e
 }
 
-// myAtLineStart reports whether only spaces and tabs precede i on its line.
-func myAtLineStart(src string, i int) bool {
+// myAtLineStartFrom reports whether only spaces and tabs precede i on its
+// line. src may be a piece of a larger text: atStart tells whether src[0]
+// is at the start of a line there.
+func myAtLineStartFrom(src string, i int, atStart bool) bool {
 	for j := i - 1; j >= 0; j-- {
 		switch src[j] {
 		case '\n':
@@ -458,7 +510,7 @@ func myAtLineStart(src string, i int) bool {
 			return false
 		}
 	}
-	return true
+	return atStart
 }
 
 func mySkipBlanks(src string, i, end int) int {

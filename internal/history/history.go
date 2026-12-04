@@ -123,8 +123,8 @@ func (h *History) Record(m exec.Message, profile, path string) error {
 // the statement). The TUI and headless mode install it on each runner.
 func (h *History) Hook(s *session.Session) func(exec.Message) {
 	return func(m exec.Message) {
-		if h == nil {
-			return
+		if h == nil || m.Source != "" {
+			return // statements of a source file are not recorded (A30)
 		}
 		h.Record(m, s.Profile.Name, s.Path().String())
 	}

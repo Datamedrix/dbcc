@@ -18,14 +18,17 @@ const (
 	KindScratch Kind = iota
 	// KindObject holds the replace script of a database object.
 	KindObject
+	// KindFile holds a text file (SQL …) loaded from disk; Ctrl+S saves
+	// it back (A30). Object is the caller's file binding.
+	KindFile
 )
 
 // Tab is one editor tab.
 type Tab struct {
 	Title    string
 	Kind     Kind
-	Key      string // object identity (object tabs)
-	Object   any    // caller's object binding (object tabs)
+	Key      string // object identity (object tabs), file path (file tabs)
+	Object   any    // caller's object or file binding (object and file tabs)
 	Original string // source as loaded (object tabs), for Restore
 	Conn     string // connection a scratch belongs to (NoConnection for none)
 	File     string // scratch file name in the connection's scratch folder
@@ -174,6 +177,18 @@ func (t *Tabs) OpenObject(key, title, text string, obj any) *Tab {
 		}
 	}
 	return t.add(&Tab{Title: title, Kind: KindObject, Key: key, Object: obj, Original: text, Editor: t.newEditor(text)})
+}
+
+// OpenFile opens a file tab, or focuses the existing tab with the same key
+// (its text is left alone, so unsaved changes are kept).
+func (t *Tabs) OpenFile(key, title, text string, file any) *Tab {
+	for i, tab := range t.tabs {
+		if tab.Kind == KindFile && tab.Key == key {
+			t.SetCurrent(i)
+			return tab
+		}
+	}
+	return t.add(&Tab{Title: title, Kind: KindFile, Key: key, Object: file, Editor: t.newEditor(text)})
 }
 
 // Current returns the current tab, or nil if there are none.

@@ -81,7 +81,10 @@ func DefaultKeymap() *Keymap {
 	add(e, "new_tab", "alt+n", "", "New scratch (a file named after its creation time, saved automatically)")
 	add(e, "open_scratch", "alt+o", "", "Open a scratch (list of all scratches, newest first)")
 	add(e, "rename_scratch", "alt+e", "", "Rename the current scratch (unique per connection)")
-	add(e, "close_tab", "alt+x", "", "Close the tab (a scratch is saved first; object tabs ask about unsaved changes)")
+	add(e, "close_tab", "alt+x", "", "Close the tab (a scratch is saved first; object and file tabs ask about unsaved changes)")
+	add(e, "save", "ctrl+s", "", "Save a file tab to its file (scratches are saved automatically)")
+	add(e, "edit_file", "alt+l", "", "Load a text file (SQL …) into a new file tab: file dialog (command edit)")
+	add(e, "source_file", "alt+g", "", "Run a SQL file without opening it: file dialog (command source)")
 	add(e, "restore", "alt+r", "", "Restore the source as loaded (object tabs)")
 
 	r := PaneGrid

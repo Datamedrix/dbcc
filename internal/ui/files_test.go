@@ -230,3 +230,50 @@ func TestFileRerunIntoClosedTab(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// TestFileTabFlow (A30): Alt+L → file dialog → a file tab; Ctrl+S saves it
+// back, keeping CRLF; a file changed on disk asks before it is overwritten;
+// a dirty file tab asks before it closes.
+func TestFileTabFlow(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "migrate.ddl")
+	os.WriteFile(src, []byte("SELECT 1;\r\n"), 0o600)
+	a, scr, stop := startApp(t, emptyConfig(), Options{NoSplash: true})
+	defer stop()
+	waitFor(t, a, scr, "6RunAll", 2*time.Second)
+	scr.InjectKey(tcell.KeyRune, 'l', tcell.ModAlt)
+	waitFor(t, a, scr, " Open in editor ", 3*time.Second)
+	waitFor(t, a, scr, " File name ", 3*time.Second)
+	typeText(scr, src)
+	scr.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	waitFor(t, a, scr, "[migrate.ddl]", 3*time.Second)
+	typeText(scr, "-- v2")
+	scr.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	waitFor(t, a, scr, "migrate.ddl*", 3*time.Second)
+	scr.InjectKey(tcell.KeyCtrlS, 0, tcell.ModCtrl)
+	if got := waitFile(t, src, "-- v2"); got != "-- v2\r\nSELECT 1;\r\n" {
+		t.Fatalf("saved %q", got)
+	}
+	waitFor(t, a, scr, "[migrate.ddl]", 3*time.Second) // clean again
+
+	// Changed by someone else: Ctrl+S asks; Yes overwrites.
+	os.WriteFile(src, []byte("theirs\n"), 0o600)
+	later := time.Now().Add(2 * time.Second)
+	os.Chtimes(src, later, later)
+	typeText(scr, "x")
+	scr.InjectKey(tcell.KeyCtrlS, 0, tcell.ModCtrl)
+	waitFor(t, a, scr, "changed", 3*time.Second)
+	if b, _ := os.ReadFile(src); string(b) != "theirs\n" {
+		t.Fatalf("overwritten without asking: %q", b)
+	}
+	scr.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	if got := waitFile(t, src, "-- v2"); got != "-- v2\r\nxSELECT 1;\r\n" {
+		t.Fatalf("overwritten %q", got)
+	}
+
+	// Alt+X on a dirty file tab asks.
+	typeText(scr, "y")
+	scr.InjectKey(tcell.KeyRune, 'x', tcell.ModAlt)
+	waitFor(t, a, scr, "discard", 3*time.Second)
+	scr.InjectKey(tcell.KeyEscape, 0, tcell.ModNone)
+}

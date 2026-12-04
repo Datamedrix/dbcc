@@ -24,6 +24,9 @@ type Message struct {
 	Err            error
 	Info           string // free text (generated statements, notes)
 	ImplicitCommit bool
+	// Source is the file of a statement run by the source command (A30);
+	// such statements are not written to the history.
+	Source string
 }
 
 // Short returns the statement shortened to one line of at most n runes.
@@ -78,6 +81,9 @@ type Runner struct {
 	Confirm func(stmt string) bool
 	// AfterStatement is called for every message (history, metadata invalidation).
 	AfterStatement func(m Message)
+
+	// source is the file of a running quiet RunFile (Message.Source).
+	source string
 }
 
 // NewRunner returns a runner with the spec defaults.
@@ -413,6 +419,9 @@ func (r *Runner) emitLazy(msg Message, began bool) {
 }
 
 func (r *Runner) emit(m Message) {
+	if r.source != "" {
+		m.Source = r.source
+	}
 	if r.Sink != nil {
 		r.Sink.Message(m)
 	}

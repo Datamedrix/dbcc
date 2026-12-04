@@ -81,7 +81,7 @@ dbcc -p <profile> < file.sql            stdin ist kein Terminal: ohne UI ausfüh
 | Option | Bedeutung |
 |---|---|
 | `-p <profile>` | Verbindungsprofil. Alternativ als einziges Positionsargument (`dbcc prod`). Beides gleichzeitig mit verschiedenen Namen ist ein Fehler. |
-| `-f <file>` | SQL-Skript ohne UI ausführen. Nicht mit `-c` kombinierbar. |
+| `-f <file>` | SQL-Skript ohne UI ausführen (gestreamt, Statement für Statement – auch sehr große Dateien). Nicht mit `-c` kombinierbar. |
 | `-c "<text>"` | Einen Befehl (erstes Wort ist ein registrierter Befehl) oder SQL ohne UI ausführen. |
 | `--format table\|csv\|tsv\|json` | Ausgabeformat für Ergebnisse im Headless-Modus (Standard `table`). |
 | `--yes` | Rückfragen im Headless-Modus mit Ja beantworten. |
@@ -328,11 +328,27 @@ Viele Terminals verarbeiten `Ctrl+Shift+C`/`Ctrl+Shift+V` selbst (Kopieren der T
 | `Alt+E` | Aktuellen Scratch umbenennen |
 | `Alt+X` | Tab schließen |
 | `Alt+R` | Objekt-Tab: Quelltext wie geladen wiederherstellen |
+| `Alt+L` | Textdatei (SQL …) in einen Datei-Tab laden (Dateidialog) |
+| `Ctrl+S` | Datei-Tab in seine Datei speichern |
+| `Alt+G` | SQL-Datei ausführen, ohne sie zu öffnen (Dateidialog, siehe [SQL-Dateien ausführen](#sql-dateien-ausführen-source)) |
 
-Es gibt zwei Arten von Tabs:
+Es gibt drei Arten von Tabs:
 
 - **Scratch-Tabs** für eigenes SQL (siehe unten).
 - **Objekt-Tabs**, geöffnet mit `edit` (Baum `Enter`/`F4` oder Kommandozeile): einer pro Objekt, mit dem Objektnamen als Titel. Ist das Objekt schon offen, wird sein Tab fokussiert.
+- **Datei-Tabs** für eine Textdatei von der Platte, geöffnet mit `Alt+L` oder `edit file:<pfad>` (siehe unten).
+
+### Datei-Tabs
+
+`Alt+L` (oder `edit` ohne Argument in der Kommandozeile) öffnet den Dateidialog im Öffnen-Modus („Open in editor“). Dateien mit `.sql` und `.txt` stehen vorn, wählbar ist jede Datei – die Endung muss nicht `.sql` sein. Direkt geht es mit `edit file:~/sql/bericht.sql`; `Ctrl+Space` vervollständigt den Pfad nach `file:`.
+
+- Der Tab trägt den Dateinamen als Titel. Ist die Datei schon offen, wird ihr Tab fokussiert; ungespeicherte Änderungen bleiben.
+- **`Ctrl+S` speichert** in die Datei zurück. dbcc schreibt zuerst eine temporäre Datei daneben (mit denselben Rechten) und benennt sie dann um – ein gescheitertes Speichern hinterlässt nie eine halbe Datei. Ein symbolischer Link bleibt ein Link. Wurde die Datei seit dem Laden von außen geändert, fragt dbcc vor dem Überschreiben.
+- Zeilenenden und BOM bleiben erhalten: Eine Datei mit CRLF wird im Editor mit LF gezeigt und mit CRLF zurückgeschrieben, eine UTF-8-BOM wird entfernt und beim Speichern wieder vorangestellt.
+- Geladen werden UTF-8-Textdateien bis **32 MB**. Größere Dateien lehnt `edit` ab (`… is 1.2 GB; the editor loads files up to 32.0 MB — run it with source without opening it`), ebenso Dateien, die kein UTF-8 sind oder NUL-Bytes enthalten. Solche Dateien führt man mit [`source`](#source) aus.
+- `F5`/`F6` führen das SQL aus wie in einem Scratch.
+- Ein Datei-Tab mit ungespeicherten Änderungen (`*` im Titel) fragt beim Schließen (`Alt+X`) und beim Beenden nach. Nach einem Neustart werden Datei-Tabs nicht wiederhergestellt.
+- `Ctrl+S` in einem Scratch meldet, dass Scratches automatisch gespeichert werden; in einem Objekt-Tab, dass *Run all* speichert.
 
 ### Scratches
 
@@ -392,6 +408,18 @@ Ablauf:
 - **Jede Ergebnismenge bekommt einen eigenen Tab.** Prozeduren mit mehreren Ergebnismengen (MySQL `CALL`, SQL-Server-Batches mit `EXEC` oder mehreren `SELECT`) erzeugen mehrere Tabs.
 - Das letzte Statement eines Laufs mit genau einer Ergebnismenge bleibt **lazy** geöffnet (seitenweises Nachladen, siehe [Abschnitt 9](#9-ergebnisse)). Alle anderen Ergebnisse werden bis `max_rows_buffered` (Standard 10.000) gepuffert; wird die Grenze erreicht, ist das Ergebnis *capped*.
 - Ein Rollback des ganzen Skripts wird nicht versprochen; auf MySQL/MariaDB committet DDL implizit.
+
+### SQL-Dateien ausführen (`source`)
+
+Große SQL-Dateien – Dumps, Migrationen – führt `source` aus, **ohne sie in den Editor zu laden**: `Alt+G` im Editor oder `source` in der Kommandozeile öffnet den Dateidialog („Run SQL file“), `source ~/dumps/kunden.sql` führt direkt aus. Jede Datei ist wählbar, nicht nur `.sql`.
+
+- Die Datei wird **Statement für Statement gelesen**. Der Speicherbedarf hängt nur vom größten einzelnen Statement ab, nicht von der Dateigröße; auch Dumps mit mehreren GB laufen. Die Zerlegung ist dieselbe wie bei *Run all* (`DELIMITER`, `GO n`, Dollar-Quoting …).
+- Alles läuft auf der Hauptsitzung der aktuellen Verbindung, wie *Run all*. **Beim ersten Fehler stoppt der Lauf**, der Fehler nennt die Zeile in der Datei (`line 56789: …`).
+- Die Statuszeile zeigt den Fortschritt: `source kunden.sql · 45 % of 1.2 GB · statement 1234 · line 56789 (F8 stops)`. **`F8`** bricht das laufende Statement ab und beendet den Lauf.
+- Das Messages-Log bekommt nicht für jedes Statement eine Zeile: Erfolgreiche Statements ohne Ergebnis werden nur gezählt. Fehler, Warnungen und Ergebnismengen erscheinen wie gewohnt, am Ende eine Zusammenfassung: `source kunden.sql: 12,345 statements ok, 1,234,567 rows affected, 3m12.4s` (bzw. `failed after …` oder `stopped (F8) after …`).
+- Die Statements der Datei werden **nicht in die History** geschrieben.
+- Bei `confirm_writes` fragt dbcc **einmal** für die ganze Datei (`-- all statements of kunden.sql (1.2 GB)`), nicht für jedes Statement. In einem schreibgeschützten Profil wird jedes schreibende Statement abgewiesen.
+- Ohne UI: `dbcc -p prod -c "source kunden.sql"`. Auch `dbcc -f` und stdin lesen ihr Skript inzwischen gestreamt (Ausgabe unverändert, siehe [Abschnitt 15](#15-headless-betrieb-und-skripte)).
 
 ### Statement-Zerlegung
 
@@ -630,7 +658,8 @@ Befehle, die schreiben (`cp`, `mv`, `kill`), zeigen das SQL vor der Ausführung,
 | [`wc <table\|view\|file:path>`](#wc) | Zeilen zählen | nein |
 | [`du [table]`](#du) | Daten- und Indexgröße | nein |
 | [`cat [-t kind] <object\|file:path>`](#cat) | Struktur bzw. Quelltext; Spalten einer Datei | nein |
-| [`edit [-t kind] <object>`](#edit) | Quelltext als Replace-Skript im Editor | nein |
+| [`edit [-t kind] [object\|file:path]`](#edit) | Quelltext als Replace-Skript im Editor; Textdatei in einen Datei-Tab | nein |
+| [`source [file]`](#source) | SQL-Datei ausführen, ohne sie zu öffnen (gestreamt) | je nach Datei |
 | [`cp [-a] <src> <new>`](#cp) | Tabelle kopieren | ja |
 | [`mv <table\|view> <new-name>`](#mv) | Umbenennen | ja |
 | [`grep <pattern> [path]`](#grep) | Namen und Quelltexte durchsuchen | nein |
@@ -782,10 +811,20 @@ Der Aufbau der Ausgabe stammt aus `cat.lua` und lässt sich ohne Neukompilieren 
 ### edit
 
 ```text
-edit [-t kind] <object>
+edit [-t kind] [object | file:path]
 ```
 
 Öffnet eine View, Prozedur, Funktion, einen Trigger, ein Event oder eine Materialized view in einem Editor-Tab als Skript, das das Objekt ersetzt (*Run all* speichert es). Siehe [Objekt-Tabs](#objekt-tabs-und-replace-skripte). `-t` wie bei `cat`. Ohne UI wird das Skript ausgegeben (`dbcc -p prod -c "edit calc_total"`).
+
+`edit file:<pfad>` lädt eine Textdatei in einen [Datei-Tab](#datei-tabs), den `Ctrl+S` speichert; `edit` ohne Argument wählt die Datei im Dateidialog (wie `Alt+L`). Ohne UI wird die Datei ausgegeben.
+
+### source
+
+```text
+source [file]
+```
+
+Führt eine SQL-Datei auf der aktuellen Verbindung aus, ohne sie in den Editor zu laden – gestreamt, also in jeder Größe. Ohne Datei wird sie im Dateidialog gewählt (wie `Alt+G`). Stoppt beim ersten Fehler, `F8` bricht ab; erfolgreiche Statements werden gezählt statt einzeln geloggt und nicht in die History geschrieben. Details: [SQL-Dateien ausführen](#sql-dateien-ausführen-source).
 
 ### cp
 
@@ -1234,6 +1273,9 @@ Fest: `Up`, `Down`, `PgUp`, `PgDn`, `Home`, `End` bewegen; `Right`/`Left` auf-/z
 | `Alt+E` | `rename_scratch` | Scratch umbenennen |
 | `Alt+X` | `close_tab` | Tab schließen |
 | `Alt+R` | `restore` | Objekt-Tab wiederherstellen |
+| `Ctrl+S` | `save` | Datei-Tab speichern |
+| `Alt+L` | `edit_file` | Textdatei in einen Datei-Tab laden (Dateidialog) |
+| `Alt+G` | `source_file` | SQL-Datei ausführen, ohne sie zu öffnen (Dateidialog) |
 
 Die Bearbeitungstasten stehen in [Abschnitt 7](#der-editor); sie sind nicht umbelegbar. Zwischenablage: `Ctrl+Shift+C` kopieren, `Ctrl+Shift+X` ausschneiden, `Ctrl+Shift+V` einfügen.
 
@@ -1340,7 +1382,7 @@ Inhalt dieses Abschnitts:
 | `help.lua` | [`help`](#help) | `kill.lua` | [`kill`](#kill) (schreibt) |
 | `history.lua` | [`history`](#history) | `exporter_csv.lua` | Exportformat `csv` |
 | `exporter_json.lua` | Exportformat `json` | `importer_csv.lua` | Importformat `csv` |
-| `open.lua` | [`open`](#open) | | |
+| `open.lua` | [`open`](#open) | `source.lua` | [`source`](#source) |
 
 Die eingebauten Skripte verwenden nur die öffentliche API, die unten beschrieben ist – sie sind die besten Beispiele. Ohne Repository holt man sie mit
 

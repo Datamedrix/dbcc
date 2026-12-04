@@ -259,7 +259,7 @@ func RunHeadless(ctx context.Context, env *Env) error {
 		}
 	}()
 
-	var src string
+	var src io.Reader
 	switch {
 	case o.Command != "":
 		reg, err := h.registry()
@@ -280,19 +280,18 @@ func RunHeadless(ctx context.Context, env *Env) error {
 		}
 		return finish(env, err, h.sink)
 	case o.File != "":
-		b, err := os.ReadFile(o.File)
+		f, err := os.Open(o.File)
 		if err != nil {
 			return &UsageError{err}
 		}
-		src = string(b)
+		defer f.Close()
+		src = f
 	default:
-		b, err := io.ReadAll(env.Stdin)
-		if err != nil {
-			return &UsageError{err}
-		}
-		src = string(b)
+		src = env.Stdin
 	}
-	err := h.runner(h.ws.Current()).RunScript(ctx, src, 0)
+	// Streamed statement by statement (A30): dumps of any size run with
+	// little memory; the output is that of RunScript on the whole text.
+	_, err := h.runner(h.ws.Current()).RunFile(ctx, src, exec.FileRun{Name: o.File})
 	return finish(env, err, h.sink)
 }
 

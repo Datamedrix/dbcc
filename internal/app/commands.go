@@ -141,6 +141,12 @@ func (h *headlessSink) EditorOpen(title, text string, obj *script.ObjectRef) err
 	return nil
 }
 
+// EditorOpenFile prints a file opened with edit file:path (A30).
+func (h *headlessSink) EditorOpenFile(text string, f script.TextFile) error {
+	h.Text(filepath.Base(f.Path), text, "")
+	return nil
+}
+
 func (h *headlessSink) About() error {
 	lines := []string{branding.Title + " " + branding.Version, branding.Subtitle, "", "Datamedrix",
 		branding.Company, branding.Contact + " <" + branding.Email + ">", branding.Web,

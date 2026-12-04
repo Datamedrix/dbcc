@@ -37,39 +37,41 @@ func mssqlBatches(t *testing.T, src string) []msBatch {
 	return out
 }
 
+func msb(text string) msBatch { return msBatch{text, 1} }
+
+var mssqlSplitTests = []struct {
+	name string
+	src  string
+	want []msBatch
+}{
+	{"empty", "", nil},
+	{"only GO", "GO\ngo\n  Go  \n", nil},
+	{"only comments", "-- a\n/* b */\nGO\n-- c\n", nil},
+	{"single no GO", "SELECT 1", []msBatch{msb("SELECT 1")}},
+	{"semicolons do not split", "SELECT 1; SELECT 2;\nSELECT 3", []msBatch{msb("SELECT 1; SELECT 2;\nSELECT 3")}},
+	{"two batches", "SELECT 1\nGO\nSELECT 2\nGO\n", []msBatch{msb("SELECT 1"), msb("SELECT 2")}},
+	{"case and blanks", "SELECT 1\n  gO  \nSELECT 2", []msBatch{msb("SELECT 1"), msb("SELECT 2")}},
+	{"count", "INSERT t DEFAULT VALUES\nGO 3\nSELECT 1\nGO", []msBatch{{"INSERT t DEFAULT VALUES", 3}, msb("SELECT 1")}},
+	{"count with tabs and comment", "SELECT 1\n\tGO\t12 -- twelve\nSELECT 2", []msBatch{{"SELECT 1", 12}, msb("SELECT 2")}},
+	{"GO with comment", "SELECT 1\nGO -- done\n-- next\nSELECT 2", []msBatch{msb("SELECT 1"), msb("-- next\nSELECT 2")}},
+	{"GO comment no blank", "SELECT 1\nGO--x\nSELECT 2", []msBatch{msb("SELECT 1"), msb("SELECT 2")}},
+	{"CRLF", "SELECT 1\r\nGO\r\nSELECT 2\r\n", []msBatch{msb("SELECT 1"), msb("SELECT 2")}},
+	{"GO in string", "SELECT 'a\nGO\nb'\nGO", []msBatch{msb("SELECT 'a\nGO\nb'")}},
+	{"GO in N string", "SELECT N'it''s\nGO\n'", []msBatch{msb("SELECT N'it''s\nGO\n'")}},
+	{"GO in block comment", "SELECT 1 /*\nGO\n*/\nGO", []msBatch{msb("SELECT 1 /*\nGO\n*/")}},
+	{"GO in nested comment", "SELECT 1 /* /* */\nGO\n*/\nGO\nSELECT 2", []msBatch{msb("SELECT 1 /* /* */\nGO\n*/"), msb("SELECT 2")}},
+	{"GO in bracket ident", "SELECT 1 AS [x\nGO\n]]y]\nGO", []msBatch{msb("SELECT 1 AS [x\nGO\n]]y]")}},
+	{"GO in quoted ident", "SELECT 1 AS \"x\nGO\n\"\nGO", []msBatch{msb("SELECT 1 AS \"x\nGO\n\"")}},
+	{"GO not alone", "SELECT 1 GO\nGO x\nGOTO l\nGO;\nGO3\n", []msBatch{msb("SELECT 1 GO\nGO x\nGOTO l\nGO;\nGO3")}},
+	{"GO after code on line", "SELECT 1 -- c\nGO", []msBatch{msb("SELECT 1 -- c")}},
+	{"line comment hides GO", "-- GO\nSELECT 1", []msBatch{msb("-- GO\nSELECT 1")}},
+	{"unterminated string", "SELECT 'abc\nGO\nSELECT 2", []msBatch{msb("SELECT 'abc\nGO\nSELECT 2")}},
+	{"procedure", "CREATE PROCEDURE p AS\nBEGIN\n  SELECT 1;\n\n  SELECT 2;\nEND\nGO\nEXEC p", []msBatch{msb("CREATE PROCEDURE p AS\nBEGIN\n  SELECT 1;\n\n  SELECT 2;\nEND"), msb("EXEC p")}},
+	{"GO at end without newline", "SELECT 1\nGO 2", []msBatch{{"SELECT 1", 2}}},
+}
+
 func TestMSSQLSplit(t *testing.T) {
-	b := func(text string) msBatch { return msBatch{text, 1} }
-	tests := []struct {
-		name string
-		src  string
-		want []msBatch
-	}{
-		{"empty", "", nil},
-		{"only GO", "GO\ngo\n  Go  \n", nil},
-		{"only comments", "-- a\n/* b */\nGO\n-- c\n", nil},
-		{"single no GO", "SELECT 1", []msBatch{b("SELECT 1")}},
-		{"semicolons do not split", "SELECT 1; SELECT 2;\nSELECT 3", []msBatch{b("SELECT 1; SELECT 2;\nSELECT 3")}},
-		{"two batches", "SELECT 1\nGO\nSELECT 2\nGO\n", []msBatch{b("SELECT 1"), b("SELECT 2")}},
-		{"case and blanks", "SELECT 1\n  gO  \nSELECT 2", []msBatch{b("SELECT 1"), b("SELECT 2")}},
-		{"count", "INSERT t DEFAULT VALUES\nGO 3\nSELECT 1\nGO", []msBatch{{"INSERT t DEFAULT VALUES", 3}, b("SELECT 1")}},
-		{"count with tabs and comment", "SELECT 1\n\tGO\t12 -- twelve\nSELECT 2", []msBatch{{"SELECT 1", 12}, b("SELECT 2")}},
-		{"GO with comment", "SELECT 1\nGO -- done\n-- next\nSELECT 2", []msBatch{b("SELECT 1"), b("-- next\nSELECT 2")}},
-		{"GO comment no blank", "SELECT 1\nGO--x\nSELECT 2", []msBatch{b("SELECT 1"), b("SELECT 2")}},
-		{"CRLF", "SELECT 1\r\nGO\r\nSELECT 2\r\n", []msBatch{b("SELECT 1"), b("SELECT 2")}},
-		{"GO in string", "SELECT 'a\nGO\nb'\nGO", []msBatch{b("SELECT 'a\nGO\nb'")}},
-		{"GO in N string", "SELECT N'it''s\nGO\n'", []msBatch{b("SELECT N'it''s\nGO\n'")}},
-		{"GO in block comment", "SELECT 1 /*\nGO\n*/\nGO", []msBatch{b("SELECT 1 /*\nGO\n*/")}},
-		{"GO in nested comment", "SELECT 1 /* /* */\nGO\n*/\nGO\nSELECT 2", []msBatch{b("SELECT 1 /* /* */\nGO\n*/"), b("SELECT 2")}},
-		{"GO in bracket ident", "SELECT 1 AS [x\nGO\n]]y]\nGO", []msBatch{b("SELECT 1 AS [x\nGO\n]]y]")}},
-		{"GO in quoted ident", "SELECT 1 AS \"x\nGO\n\"\nGO", []msBatch{b("SELECT 1 AS \"x\nGO\n\"")}},
-		{"GO not alone", "SELECT 1 GO\nGO x\nGOTO l\nGO;\nGO3\n", []msBatch{b("SELECT 1 GO\nGO x\nGOTO l\nGO;\nGO3")}},
-		{"GO after code on line", "SELECT 1 -- c\nGO", []msBatch{b("SELECT 1 -- c")}},
-		{"line comment hides GO", "-- GO\nSELECT 1", []msBatch{b("-- GO\nSELECT 1")}},
-		{"unterminated string", "SELECT 'abc\nGO\nSELECT 2", []msBatch{b("SELECT 'abc\nGO\nSELECT 2")}},
-		{"procedure", "CREATE PROCEDURE p AS\nBEGIN\n  SELECT 1;\n\n  SELECT 2;\nEND\nGO\nEXEC p", []msBatch{b("CREATE PROCEDURE p AS\nBEGIN\n  SELECT 1;\n\n  SELECT 2;\nEND"), b("EXEC p")}},
-		{"GO at end without newline", "SELECT 1\nGO 2", []msBatch{{"SELECT 1", 2}}},
-	}
-	for _, tt := range tests {
+	for _, tt := range mssqlSplitTests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := mssqlBatches(t, tt.src)
 			if !reflect.DeepEqual(got, tt.want) {

@@ -69,7 +69,7 @@ var (
 
 // Tokenize returns the full token stream of src; tokens are contiguous.
 func (m *MSSQL) Tokenize(src string) []Token {
-	toks, _ := scanMSSQL(src)
+	toks, _ := scanMSSQL(src, resumeState{line: 1})
 	out := make([]Token, len(toks))
 	for i, t := range toks {
 		out[i] = t.Token
@@ -79,11 +79,33 @@ func (m *MSSQL) Tokenize(src string) []Token {
 
 // Split returns the GO batches of src that contain code.
 func (m *MSSQL) Split(src string) ([]Statement, error) {
-	toks, err := scanMSSQL(src)
+	toks, err := scanMSSQL(src, resumeState{line: 1})
 	if err != nil {
-		return nil, err
+		return nil, err.err
 	}
-	return splitMSSQL(src, toks), nil
+	stmts, _ := splitMSSQL(src, toks)
+	return stmts, nil
+}
+
+// splitChunk implements chunkSplitter. Checkpoints are token starts
+// outside any batch (after a complete GO line or at the first token of a
+// batch); a GO line is recognised at src[0] only if st.midLine is false.
+func (m *MSSQL) splitChunk(src string, st resumeState) chunkResult {
+	toks, err := scanMSSQL(src, st)
+	stmts, cut := splitMSSQL(src, toks)
+	res := chunkResult{stmts: stmts, cut: cut}
+	if cut > 0 {
+		for _, t := range toks {
+			if t.Start == cut {
+				res.next = resumeState{line: t.Line, midLine: !myAtLineStartFrom(src, cut, !st.midLine)}
+				break
+			}
+		}
+	}
+	if err != nil {
+		res.err, res.errPos = err.err, err.pos
+	}
+	return res
 }
 
 // StatementAt returns the statement at byte offset pos according to
@@ -92,8 +114,8 @@ func (m *MSSQL) Split(src string) ([]Statement, error) {
 // precedes. Count is the batch's GO count when the result is the whole
 // batch, else 1. Invalid GO counts are ignored here (Split reports them).
 func (m *MSSQL) StatementAt(src string, pos int) (Statement, bool) {
-	toks, _ := scanMSSQL(src)
-	batches := splitMSSQL(src, toks)
+	toks, _ := scanMSSQL(src, resumeState{line: 1})
+	batches, _ := splitMSSQL(src, toks)
 	b, ok := pick(batches, pos)
 	if !ok || m.Cursor == CursorBatch {
 		return b, ok
@@ -132,8 +154,9 @@ type msToken struct {
 	count     int  // GO count (TokDelimiter only)
 }
 
-func splitMSSQL(src string, toks []msToken) []Statement {
-	var out []Statement
+// splitMSSQL groups the tokens into batches. cut is the start of the last
+// token (after the first) that begins outside any batch, or 0.
+func splitMSSQL(src string, toks []msToken) (out []Statement, cut int) {
 	start, startLine, lastEnd := -1, 0, 0
 	hasCode := false
 	count := 1
@@ -148,6 +171,9 @@ func splitMSSQL(src string, toks []msToken) []Statement {
 		start, hasCode, count = -1, false, 1
 	}
 	for i, t := range toks {
+		if start < 0 && t.Start > 0 && !t.directive {
+			cut = t.Start
+		}
 		if t.directive {
 			if t.Kind == TokDelimiter {
 				count = t.count
@@ -176,7 +202,7 @@ func splitMSSQL(src string, toks []msToken) []Statement {
 		}
 	}
 	flush(-1)
-	return out
+	return out, cut
 }
 
 // moduleKinds are the objects whose CREATE must be alone in a batch.
@@ -318,15 +344,24 @@ func startsWithWord(s, w string) bool {
 }
 
 type msScanner struct {
-	src  string
-	pos  int
-	line int
-	toks []msToken
-	err  error
+	src     string
+	pos     int
+	line    int
+	midLine bool // src[0] is not at the start of a line
+	toks    []msToken
+	err     *msError
 }
 
-func scanMSSQL(src string) ([]msToken, error) {
-	s := &msScanner{src: src, line: 1}
+// msError is the first invalid GO count found by the scanner.
+type msError struct {
+	err error
+	pos int // byte offset of the GO keyword
+}
+
+// scanMSSQL tokenizes src, which starts on line st.line (not at the start
+// of a line if st.midLine).
+func scanMSSQL(src string, st resumeState) ([]msToken, *msError) {
+	s := &msScanner{src: src, line: st.line, midLine: st.midLine}
 	for s.pos < len(src) {
 		s.next()
 	}
@@ -343,7 +378,7 @@ func (s *msScanner) emit(kind TokenKind, end int, directive bool, count int) {
 func (s *msScanner) next() {
 	src, i := s.src, s.pos
 	c := src[i]
-	if (c == 'g' || c == 'G') && myAtLineStart(src, i) && s.goLine() {
+	if (c == 'g' || c == 'G') && myAtLineStartFrom(src, i, !s.midLine) && s.goLine() {
 		return
 	}
 	var n byte
@@ -425,7 +460,7 @@ func (s *msScanner) goLine() bool {
 		n, err := strconv.ParseInt(src[m:d], 10, 32)
 		if err != nil || n < 1 {
 			if s.err == nil {
-				s.err = fmt.Errorf("line %d: invalid GO count %q (want 1 to 2147483647)", s.line, src[m:d])
+				s.err = &msError{fmt.Errorf("line %d: invalid GO count %q (want 1 to 2147483647)", s.line, src[m:d]), i}
 			}
 			n = 1
 		}
