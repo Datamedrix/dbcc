@@ -31,6 +31,14 @@ var termKeys = map[string]bool{
 	"focus_tree": true, "focus_editor": true, "focus_results": true,
 }
 
+// termPaneKeys lead from the terminal to the other panes: Alt+1 tree,
+// Alt+2 editor, Alt+3 results, Alt+4 command line. Alt+F1–F3 do the same
+// but are taken by many desktops; elsewhere Alt+digit stays the F-key
+// fallback.
+var termPaneKeys = map[rune]string{
+	'1': "focus_tree", '2': "focus_editor", '3': "focus_results", '4': "cmdline",
+}
+
 // termPane returns the terminal primitive, creating it on first use.
 func (a *App) termPane() *term.Pane {
 	if a.term != nil {
@@ -102,6 +110,9 @@ func (a *App) termExited(err error) {
 		msg += " (" + err.Error() + ")"
 	}
 	a.log.Add(exec.Message{Info: msg, Affected: -1, Returned: -1})
+	if a.term.Running() {
+		return // a new shell was started meanwhile (Alt+T): keep its pane
+	}
 	if a.termShown {
 		focused := a.term.HasFocus()
 		a.termShown, a.termMax = false, false
@@ -176,6 +187,13 @@ func (a *App) termTitle() {
 // keys are handled, all others go to the shell. A Ctrl+C is passed on as a
 // copy so that tview does not stop the application.
 func (a *App) termKey(ev *tcell.EventKey) *tcell.EventKey {
+	if action, ok := termPaneKeys[ev.Rune()]; ok && ev.Key() == tcell.KeyRune && ev.Modifiers() == tcell.ModAlt {
+		if action == "cmdline" {
+			a.leaveTermMax()
+		}
+		a.handle(PaneTerm, action)
+		return nil
+	}
 	if action := a.keymap.Action(PaneTerm, ev); termKeys[action] {
 		if a.handle(PaneTerm, action) {
 			return nil

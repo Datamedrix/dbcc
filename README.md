@@ -83,7 +83,7 @@ bin/dbcc shop-dev        # start and connect to the profile shop-dev
 2. The object tree on the left shows all databases. Select a table and press `Enter` to see its data, `F3` for its structure.
 3. Type SQL in the editor and press `F5` (statement at cursor) or `F6` (whole buffer or selection).
 4. Press `F9` for the command line: `cd shop`, `ls`, `head customers 20`, `tail -f events`, `cat orders`, `help`.
-5. `F1` shows every key of the focused pane. `F10` quits.
+5. `F1` shows every key of the focused pane. `F10` quits (after asking).
 
 A minimal `~/.config/dbcc/config.toml` written by hand:
 
@@ -163,7 +163,7 @@ Focus: `Tab`/`Shift+Tab` cycle tree → editor → results → command line; jum
 
 **Terminal (`Alt+T`):** `Alt+T` opens a terminal with your shell (`$SHELL`, else `/bin/sh`) in dbcc's start directory. It spans the full width below the tree, editor and results and above the command line; the tree loses height. It is a plain shell without connection data. `Alt+Up` / `Alt+Down` make it taller or lower (2 rows per step). `F11` or `Alt+M` with the terminal focused switch it to full screen: only the terminal, the status line and the footer stay, and the frame reads "dbcc ▸ Terminal (bash) — Alt+M / F11: back · Alt+T: hide", so you can see you are inside dbcc. `F11`/`Alt+M` again goes back, so do `Alt+F1`–`Alt+F3`.
 
-While the terminal has the focus **every key goes to the shell** – including `Tab`, `Esc`, `F1`–`F10`, `Ctrl+C` and the other `Ctrl` keys. dbcc keeps only `Alt+T`, `Alt+Up`/`Alt+Down`, `F11`/`Alt+M` and `Alt+F1`/`F2`/`F3`. The status line shows `TERMINAL`, the footer is empty. `Alt+T` in the terminal hides it; the shell keeps running and everything is still there on the next `Alt+T`. `exit` ends the shell and closes the pane; the next `Alt+T` starts a new shell. Quitting dbcc ends the shell (SIGHUP).
+While the terminal has the focus **every key goes to the shell** – including `Tab`, `Esc`, `F1`–`F10`, `Ctrl+C` and the other `Ctrl` keys. dbcc keeps only `Alt+T`, `Alt+Up`/`Alt+Down`, `F11`/`Alt+M`, `Alt+F1`/`F2`/`F3` and **`Alt+1`–`Alt+4`**: they take you from the terminal to the tree (`Alt+1`), editor (`Alt+2`), results (`Alt+3`) or command line (`Alt+4`), also out of full screen. `Alt+F1`–`F3` do the same but many desktops take them. Outside the terminal `Alt+digit` stays the fallback for `F1`–`F10`. The status line shows `TERMINAL`, the footer is empty. `Alt+T` in the terminal hides it; the shell keeps running and everything is still there on the next `Alt+T`. `exit` ends the shell and closes the pane; the next `Alt+T` starts a new shell. Quitting dbcc ends the shell (SIGHUP).
 
 A new result takes the focus only when the command line or the grid had it; working in the tree or the editor keeps the focus there.
 
@@ -1248,7 +1248,7 @@ F1 shows these tables from the live keymap (so including your changes), plus eve
 | `F2` | `profiles` | Connection manager |
 | `F8` | `cancel` | Cancel the running statement; on a following result (`tail -f`): stop following |
 | `F9` | `cmdline` | Focus the command line |
-| `F10` | `quit` | Quit (asks about changed object tabs and open transactions) |
+| `F10` | `quit` | Quit – always asks ("Quit dbcc?", `Esc` stays); with unsaved tabs or open transactions their question comes instead |
 | `Alt+F1` | `focus_tree` | Go to the object tree |
 | `Alt+F2` | `focus_editor` | Go to the editor |
 | `Alt+F3` | `focus_results` | Go to the results |

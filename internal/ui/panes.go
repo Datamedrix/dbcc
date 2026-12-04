@@ -120,7 +120,7 @@ func (s *StatusLine) Set(info StatusInfo) {
 		parts = append(parts, "autocommit")
 	}
 	if info.Terminal {
-		parts = append(parts, "[::b]TERMINAL[::-] keys go to the shell · Alt+T hide · Alt+M full screen · Alt+↑/↓ size · Alt+F1–F3 other panes")
+		parts = append(parts, "[::b]TERMINAL[::-] keys go to the shell · Alt+1 tree · Alt+2 editor · Alt+3 results · Alt+4 command line · Alt+T hide · Alt+M full screen · Alt+↑/↓ size")
 	}
 	if info.Busy {
 		if info.Progress != "" {

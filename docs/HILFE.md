@@ -137,7 +137,7 @@ Fokus wechseln: `Tab` / `Shift+Tab` zyklisch Baum → Editor → Ergebnis → Ko
 
 **Terminal (`Alt+T`):** `Alt+T` öffnet unten ein Terminal mit deiner Shell (`$SHELL`, sonst `/bin/sh`) im Startverzeichnis von dbcc. Es liegt über die volle Breite unter Baum, Editor und Ergebnis und über der Kommandozeile; der Baum verliert dafür an Höhe. Die Shell ist eine reine Shell ohne Verbindungsdaten. `Alt+↑` / `Alt+↓` machen das Terminal höher bzw. niedriger (in Schritten von 2 Zeilen). `F11` oder `Alt+M` bei fokussiertem Terminal schalten es auf Vollbild: Dann bleiben nur das Terminal, die Statuszeile und die Fußzeile sichtbar, der Rahmen heißt „dbcc ▸ Terminal (bash) — Alt+M / F11: back · Alt+T: hide“, damit man sieht, dass man in dbcc ist. Nochmals `F11`/`Alt+M` kehrt zurück, ebenso `Alt+F1`–`Alt+F3`.
 
-Solange das Terminal den Fokus hat, gehen **alle Tasten an die Shell** – auch `Tab`, `Esc`, `F1`–`F10`, `Ctrl+C` und die übrigen `Ctrl`-Tasten. dbcc behält nur `Alt+T`, `Alt+↑`/`Alt+↓`, `F11`/`Alt+M` und `Alt+F1`/`F2`/`F3`. Die Statuszeile zeigt dann `TERMINAL`, die Fußzeile bleibt leer. `Alt+T` im Terminal blendet es aus; die Shell läuft weiter, und beim nächsten `Alt+T` ist alles noch da. `exit` beendet die Shell und schließt das Terminal; das nächste `Alt+T` startet eine neue Shell. Beim Beenden von dbcc wird die Shell beendet (SIGHUP).
+Solange das Terminal den Fokus hat, gehen **alle Tasten an die Shell** – auch `Tab`, `Esc`, `F1`–`F10`, `Ctrl+C` und die übrigen `Ctrl`-Tasten. dbcc behält nur `Alt+T`, `Alt+↑`/`Alt+↓`, `F11`/`Alt+M`, `Alt+F1`/`F2`/`F3` und **`Alt+1`–`Alt+4`**: Damit wechselst du aus dem Terminal zum Baum (`Alt+1`), Editor (`Alt+2`), Ergebnis (`Alt+3`) oder zur Kommandozeile (`Alt+4`), auch aus dem Vollbild heraus. `Alt+F1`–`F3` tun dasselbe, werden aber von vielen Desktops abgefangen. Außerhalb des Terminals bleibt `Alt+Ziffer` wie bisher die Ersatztaste für `F1`–`F10`. Die Statuszeile zeigt dann `TERMINAL`, die Fußzeile bleibt leer. `Alt+T` im Terminal blendet es aus; die Shell läuft weiter, und beim nächsten `Alt+T` ist alles noch da. `exit` beendet die Shell und schließt das Terminal; das nächste `Alt+T` startet eine neue Shell. Beim Beenden von dbcc wird die Shell beendet (SIGHUP).
 
 Ein neues Ergebnis bekommt den Fokus nur, wenn die Kommandozeile oder das Grid fokussiert war. Wer im Baum oder im Editor arbeitet, behält den Fokus dort.
 
@@ -1242,7 +1242,7 @@ Die F1-Hilfe zeigt diese Tabellen aus der aktuellen Belegung (also inklusive eig
 | `F2` | `profiles` | Verbindungsmanager |
 | `F8` | `cancel` | Laufendes Statement abbrechen; auf einem folgenden Ergebnis (`tail -f`): Folgen beenden |
 | `F9` | `cmdline` | Kommandozeile fokussieren |
-| `F10` | `quit` | Beenden (Rückfrage bei ungespeicherten Objekt-Tabs und offenen Transaktionen) |
+| `F10` | `quit` | Beenden – fragt immer nach („Quit dbcc?“, `Esc` bleibt); bei ungespeicherten Tabs oder offenen Transaktionen kommt stattdessen deren Rückfrage |
 | `Alt+F1` | `focus_tree` | Zum Objektbaum |
 | `Alt+F2` | `focus_editor` | Zum Editor |
 | `Alt+F3` | `focus_results` | Zu den Ergebnissen |

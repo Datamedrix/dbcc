@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +34,14 @@ import (
 const frame = 16 * time.Millisecond
 
 // Pane is the terminal primitive. The zero value is not usable; use New.
+//
+// Locks: p.mu guards the pane's fields and is never held while calling
+// into the emulator. emuMu guards the emulator's screen: output and resizes
+// take it exclusively, Draw takes it shared once per frame (a consistent
+// snapshot; one lock per cell would wait for a write per cell under heavy
+// output). The emulator's callbacks run under emuMu and take titleMu only.
+// emuMu also orders closing the PTY against Setsize.
+// Order: emuMu before titleMu; p.mu alone.
 type Pane struct {
 	*tview.Box
 
@@ -46,17 +53,24 @@ type Pane struct {
 	OnExit func(err error)
 
 	mu      sync.Mutex
-	emu     *cvt.SafeEmulator
+	emuMu   sync.RWMutex
+	emu     *cvt.Emulator
 	ptmx    *os.File
 	cmd     *exec.Cmd
 	input   chan func()
 	notify  chan struct{}
 	done    chan struct{}
 	shell   string // base name of the shell, for the title
-	title   string // window title set by the shell (OSC 0/2)
 	w, h    int    // emulator size
 	running bool
+
+	titleMu sync.Mutex
+	title   string // window title set by the shell (OSC 0/2)
 }
+
+// exitGrace is how long output of an ended shell is still read before the
+// pane closes (a background job may keep the terminal open forever).
+const exitGrace = 300 * time.Millisecond
 
 // New returns a pane without a shell; Start runs one.
 func New() *Pane {
@@ -81,15 +95,18 @@ func (p *Pane) Running() bool {
 // Title is the pane's label: the shell's name and the title it set.
 func (p *Pane) Title() string {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.title != "" && p.title != p.shell {
-		return p.shell + " — " + p.title
+	shell := p.shell
+	p.mu.Unlock()
+	p.titleMu.Lock()
+	title := p.title
+	p.titleMu.Unlock()
+	if title != "" && title != shell {
+		return shell + " — " + title
 	}
-	return p.shell
+	return shell
 }
 
-// Start runs shell in dir with a w×h terminal. env is added to the
-// process environment (TERM is set to xterm-256color).
+// Start runs shell in dir with a w×h terminal (TERM=xterm-256color).
 func (p *Pane) Start(shell, dir string, w, h int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -102,12 +119,12 @@ func (p *Pane) Start(shell, dir string, w, h int) error {
 	if h < 1 {
 		h = 24
 	}
-	emu := cvt.NewSafeEmulator(w, h)
+	emu := cvt.NewEmulator(w, h)
 	emu.SetCallbacks(cvt.Callbacks{
-		Title: func(t string) {
-			p.mu.Lock()
+		Title: func(t string) { // under emuMu: titleMu only
+			p.titleMu.Lock()
 			p.title = strings.TrimSpace(t)
-			p.mu.Unlock()
+			p.titleMu.Unlock()
 		},
 	})
 	cmd := exec.Command(shell)
@@ -119,15 +136,22 @@ func (p *Pane) Start(shell, dir string, w, h int) error {
 		return fmt.Errorf("start %s: %w", shell, err)
 	}
 	p.emu, p.ptmx, p.cmd, p.w, p.h = emu, ptmx, cmd, w, h
-	p.shell, p.title, p.running = filepath.Base(shell), "", true
+	p.shell, p.running = filepath.Base(shell), true
+	p.titleMu.Lock()
+	p.title = ""
+	p.titleMu.Unlock()
 	p.input = make(chan func(), 4096)
 	p.notify = make(chan struct{}, 1)
 	p.done = make(chan struct{})
 
-	go func() { _, _ = io.Copy(ptmx, emu) }() // drain: keys and replies to the shell
+	q := newQueue()
+	go drainEmulator(emu, q) // emulator input (keys, paste, replies) → queue, never blocks
+	go writePTY(ptmx, q)     // queue → shell, may block on a shell that does not read
+	readDone := make(chan struct{})
+	go p.readLoop(emu, ptmx, p.notify, readDone)
 	go p.sendLoop(p.input, p.done)
 	go p.redrawLoop(p.notify, p.done)
-	go p.readLoop(emu, ptmx, cmd, p.notify, p.done)
+	go p.waitLoop(emu, ptmx, cmd, readDone, p.done)
 	return nil
 }
 
@@ -147,24 +171,127 @@ func environ() []string {
 	return append(env, "TERM=xterm-256color")
 }
 
-func (p *Pane) readLoop(emu *cvt.SafeEmulator, ptmx *os.File, cmd *exec.Cmd, notify chan struct{}, done chan struct{}) {
+// queue carries the emulator's input to the PTY. The emulator writes its
+// replies to queries during Write (under emuMu) into an unbuffered pipe;
+// the pipe is read at once into this queue, so a shell that does not read
+// its input never holds emuMu (and with it the UI's Draw).
+type queue struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	buf    []byte
+	closed bool
+}
+
+// queueLimit bounds the pending input; more is dropped (a paste into a
+// program that does not read).
+const queueLimit = 4 << 20
+
+func newQueue() *queue {
+	q := &queue{}
+	q.cond = sync.NewCond(&q.mu)
+	return q
+}
+
+func (q *queue) push(b []byte) {
+	q.mu.Lock()
+	if !q.closed && len(q.buf)+len(b) <= queueLimit {
+		q.buf = append(q.buf, b...)
+		q.cond.Signal()
+	}
+	q.mu.Unlock()
+}
+
+func (q *queue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.cond.Broadcast()
+	q.mu.Unlock()
+}
+
+// pop waits for data; ok is false once the queue is closed and empty.
+func (q *queue) pop() (data []byte, ok bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.buf) == 0 && !q.closed {
+		q.cond.Wait()
+	}
+	if len(q.buf) == 0 {
+		return nil, false
+	}
+	data, q.buf = q.buf, nil
+	return data, true
+}
+
+func drainEmulator(emu *cvt.Emulator, q *queue) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := emu.Read(buf)
+		if n > 0 {
+			q.push(buf[:n])
+		}
+		if err != nil {
+			q.close()
+			return
+		}
+	}
+}
+
+func writePTY(ptmx *os.File, q *queue) {
+	for {
+		data, ok := q.pop()
+		if !ok {
+			return
+		}
+		if _, err := ptmx.Write(data); err != nil {
+			for { // the terminal is gone: discard until the queue closes
+				if _, ok := q.pop(); !ok {
+					return
+				}
+			}
+		}
+	}
+}
+
+// readLoop copies the shell's output into the emulator until the terminal
+// is closed (EIO when the shell and every child closed it).
+func (p *Pane) readLoop(emu *cvt.Emulator, ptmx *os.File, notify, readDone chan struct{}) {
+	defer close(readDone)
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := ptmx.Read(buf)
 		if n > 0 {
+			p.emuMu.Lock()
 			_, _ = emu.Write(buf[:n])
+			p.emuMu.Unlock()
 			select {
 			case notify <- struct{}{}:
 			default:
 			}
 		}
 		if err != nil {
-			break // EIO when the shell and its children closed the terminal
+			return
 		}
 	}
+}
+
+// waitLoop ends the pane when the shell process ends — not when the
+// terminal reaches EOF, which a background job holding it may delay for
+// ever. The remaining output is read for a short grace period.
+func (p *Pane) waitLoop(emu *cvt.Emulator, ptmx *os.File, cmd *exec.Cmd, readDone, done chan struct{}) {
 	werr := cmd.Wait()
-	emu.Close()
+	select {
+	case <-readDone:
+	case <-time.After(exitGrace):
+	}
+	// A background job that ignores SIGHUP can keep the terminal open: then
+	// readLoop stays blocked in Read and the descriptor is really closed
+	// only when the job writes or ends (creack/pty leaves it in blocking
+	// mode, so Close does not interrupt the Read). Bounded and invisible;
+	// accepted (architect review 2026-12-04).
+	emu.Close() // ends drainEmulator, the queue and writePTY
+	p.emuMu.Lock() // not during resize's Setsize, which uses the descriptor
 	ptmx.Close()
+	p.emuMu.Unlock()
 	p.mu.Lock()
 	p.running = false
 	p.mu.Unlock()
@@ -228,19 +355,24 @@ func (p *Pane) Close() {
 	}
 }
 
-// resize follows the pane's inner size.
+// resize follows the pane's inner size. The emulator is resized outside
+// p.mu (see the lock order on Pane).
 func (p *Pane) resize(w, h int) {
 	if w < 1 || h < 1 {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if !p.running || (w == p.w && h == p.h) {
+		p.mu.Unlock()
 		return
 	}
 	p.w, p.h = w, h
-	p.emu.Resize(w, h)
-	_ = pty.Setsize(p.ptmx, &pty.Winsize{Cols: uint16(w), Rows: uint16(h)})
+	emu, ptmx := p.emu, p.ptmx
+	p.mu.Unlock()
+	p.emuMu.Lock() // also keeps waitLoop from closing ptmx during Setsize
+	emu.Resize(w, h)
+	_ = pty.Setsize(ptmx, &pty.Winsize{Cols: uint16(w), Rows: uint16(h)})
+	p.emuMu.Unlock()
 }
 
 // Draw implements tview.Primitive.
@@ -254,6 +386,8 @@ func (p *Pane) Draw(screen tcell.Screen) {
 	if emu == nil {
 		return
 	}
+	p.emuMu.RLock()
+	defer p.emuMu.RUnlock()
 	for row := 0; row < h; row++ {
 		for col := 0; col < w; col++ {
 			c := emu.CellAt(col, row)
@@ -318,7 +452,11 @@ func (p *Pane) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.
 			return
 		}
 		if k, ok := Key(ev); ok {
-			p.send(func() { emu.SendKey(k) })
+			p.send(func() {
+				p.emuMu.RLock() // the key's bytes depend on the modes set by the program
+				defer p.emuMu.RUnlock()
+				emu.SendKey(k)
+			})
 		} else if s := rawKey(ev); s != "" {
 			p.send(func() { emu.SendText(s) })
 		}
@@ -333,7 +471,11 @@ func (p *Pane) PasteHandler() func(text string, setFocus func(p tview.Primitive)
 		emu := p.emu
 		p.mu.Unlock()
 		if emu != nil {
-			p.send(func() { emu.Paste(text) })
+			p.send(func() {
+				p.emuMu.RLock() // bracketed or not, as the program asked
+				defer p.emuMu.RUnlock()
+				emu.Paste(text)
+			})
 		}
 	})
 }

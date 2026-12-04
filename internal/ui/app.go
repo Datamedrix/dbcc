@@ -1125,7 +1125,16 @@ func (a *App) requestQuit() {
 		})
 	}
 	if len(dirty) == 0 {
-		quitTxn()
+		if a.openTxns() > 0 {
+			quitTxn() // asks per open transaction
+			return
+		}
+		// F10 is easy to hit by accident: always ask (owner request 2026-12-04).
+		msg := "Quit dbcc?"
+		if a.term != nil && a.term.Running() {
+			msg = "Quit dbcc? The shell in the terminal pane is ended too."
+		}
+		a.confirmUI(msg, quitTxn)
 		return
 	}
 	a.confirmUI("Quit and discard unsaved changes in "+strings.Join(dirty, ", ")+"?", quitTxn)

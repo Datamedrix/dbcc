@@ -528,6 +528,7 @@ func (a *App) helpEntries(pane string) []helpEntry {
 		}
 	}
 	out = append(out, helpEntry{title(PaneGlobal), "Esc 1…0", "Esc followed by a digit, or Alt+digit, acts as F1–F10"})
+	out = append(out, helpEntry{title(PaneGlobal), "Alt+1…4", "In the terminal pane: go to the tree, editor, results, command line (Alt+F1–F3 work too where the desktop lets them through)"})
 	if a.reg != nil {
 		for _, c := range a.reg.Commands() {
 			out = append(out, helpEntry{"Commands — help <command> in the command line", c.Usage, c.Help})
