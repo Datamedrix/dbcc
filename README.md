@@ -47,6 +47,7 @@ This README is the complete reference. It describes the behaviour as implemented
 - **SQL files:** run SQL files of any size – dumps, migrations – streamed statement by statement without opening them (`source`), or load a text file into an editor tab and save it with `Ctrl+S` (`edit file:…`).
 - **Every command is a Lua script.** Your own scripts add commands or replace the built-in ones.
 - **SSH tunnel** built in: pick a `Host` from `~/.ssh/config` in the connection manager; agent, keys, passwords, `ProxyJump` and `known_hosts` checks like OpenSSH.
+- **Terminal pane** (`Alt+T`): your shell below the panes over the full width, resizable, with a full-screen mode that keeps dbcc's frame and status line.
 - **Headless mode** for scripts and single commands without UI, with exit codes and table/CSV/TSV/JSON output.
 - Multiple open connections, manual transactions, read-only and confirm-writes profiles, statement history.
 
@@ -158,7 +159,13 @@ Headless mode is selected when `-f` or `-c` is given **or stdin is not a termina
 
 Focus: `Tab`/`Shift+Tab` cycle tree → editor → results → command line; jump directly with `Alt+F1` (tree), `Alt+F2` (editor), `Alt+F3` (results) and `F9` (command line).
 
-**Full height (`F11` or `Alt+M`):** `F11` gives the focused pane – editor or results – the full height of the right column and hides the other one; `F11` again restores the split. Moving the focus to the hidden pane (`Tab`, `Alt+F2`, `Alt+F3`) restores the split automatically. In the tree or the command line `F11` shows a hint. Many terminals (e.g. GNOME Terminal) use `F11` for full screen; the second key **`Alt+M`** does the same. Both can be rebound independently under `[keys.global]` (`maximize`, `maximize_alt`). A new result takes the focus only when the command line or the grid had it; working in the tree or the editor keeps the focus there.
+**Full height (`F11` or `Alt+M`):** `F11` gives the focused pane – editor or results – the full height of the right column and hides the other one; `F11` again restores the split. Moving the focus to the hidden pane (`Tab`, `Alt+F2`, `Alt+F3`) restores the split automatically. In the tree or the command line `F11` shows a hint. Many terminals (e.g. GNOME Terminal) use `F11` for full screen; the second key **`Alt+M`** does the same. Both can be rebound independently under `[keys.global]` (`maximize`, `maximize_alt`).
+
+**Terminal (`Alt+T`):** `Alt+T` opens a terminal with your shell (`$SHELL`, else `/bin/sh`) in dbcc's start directory. It spans the full width below the tree, editor and results and above the command line; the tree loses height. It is a plain shell without connection data. `Alt+Up` / `Alt+Down` make it taller or lower (2 rows per step). `F11` or `Alt+M` with the terminal focused switch it to full screen: only the terminal, the status line and the footer stay, and the frame reads "dbcc ▸ Terminal (bash) — Alt+M / F11: back · Alt+T: hide", so you can see you are inside dbcc. `F11`/`Alt+M` again goes back, so do `Alt+F1`–`Alt+F3`.
+
+While the terminal has the focus **every key goes to the shell** – including `Tab`, `Esc`, `F1`–`F10`, `Ctrl+C` and the other `Ctrl` keys. dbcc keeps only `Alt+T`, `Alt+Up`/`Alt+Down`, `F11`/`Alt+M` and `Alt+F1`/`F2`/`F3`. The status line shows `TERMINAL`, the footer is empty. `Alt+T` in the terminal hides it; the shell keeps running and everything is still there on the next `Alt+T`. `exit` ends the shell and closes the pane; the next `Alt+T` starts a new shell. Quitting dbcc ends the shell (SIGHUP).
+
+A new result takes the focus only when the command line or the grid had it; working in the tree or the editor keeps the focus there.
 
 Colours: on terminals with 256 colours or more dbcc uses the Datamedrix blue (#0069B4) for borders and the status line, below that the 16 basic colours, below 16 colours monochrome.
 
@@ -1247,6 +1254,9 @@ F1 shows these tables from the live keymap (so including your changes), plus eve
 | `Alt+F3` | `focus_results` | Go to the results |
 | `F11` | `maximize` | Editor or results in full height; again restores the split |
 | `Alt+M` | `maximize_alt` | Same as `F11` (for terminals that take `F11` themselves) |
+| `Alt+T` | `terminal` | Show and focus the terminal (starts your shell); in the terminal: hide it, the shell keeps running |
+| `Alt+Up` | `term_grow` | Terminal taller |
+| `Alt+Down` | `term_shrink` | Terminal lower |
 | `Tab` | `next_pane` | Next pane |
 | `Shift+Tab` | `prev_pane` | Previous pane |
 

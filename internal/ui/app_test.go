@@ -418,3 +418,76 @@ func TestAltMMaximizes(t *testing.T) {
 		t.Fatal("editor still visible with the results maximized")
 	}
 }
+
+// TestTerminalPane (A31): Alt+T opens the shell below over the full width,
+// keys go to it, Alt+M gives it the whole screen with the dbcc frame
+// title, Alt+T hides it while the shell keeps running, exit closes it.
+func TestTerminalPane(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("PS1", "$ ")
+	t.Setenv("ENV", "")
+	a, scr, stop := startApp(t, emptyConfig(), Options{NoSplash: true})
+	defer stop()
+	waitFor(t, a, scr, "6RunAll", 2*time.Second)
+	scr.InjectKey(tcell.KeyRune, 't', tcell.ModAlt)
+	waitFor(t, a, scr, "Terminal (sh)", 3*time.Second)
+	waitFor(t, a, scr, "TERMINAL", 3*time.Second)
+	typeText(scr, "echo hi$((40+2))")
+	scr.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	lines := waitFor(t, a, scr, "hi42", 3*time.Second)
+	// The terminal spans the full width: its frame starts in column 0.
+	for _, l := range lines {
+		if strings.Contains(l, "Terminal (sh)") && !strings.HasPrefix(l, "┌") && !strings.HasPrefix(l, "╔") {
+			t.Fatalf("terminal frame does not start at the left edge: %q", l)
+		}
+	}
+	// Ctrl+C goes to the shell and does not stop dbcc.
+	scr.InjectKey(tcell.KeyCtrlC, 0, tcell.ModCtrl)
+	// Full screen with the dbcc title; the editor is gone.
+	scr.InjectKey(tcell.KeyRune, 'm', tcell.ModAlt)
+	lines = waitFor(t, a, scr, "dbcc ▸ Terminal (sh)", 3*time.Second)
+	if strings.Contains(strings.Join(lines, "\n"), "Editor") {
+		t.Fatal("editor still visible in terminal full screen")
+	}
+	scr.InjectKey(tcell.KeyRune, 'm', tcell.ModAlt)
+	waitFor(t, a, scr, " Editor ", 3*time.Second)
+	// Taller with Alt+Up.
+	before := termRows(t, a)
+	scr.InjectKey(tcell.KeyUp, 0, tcell.ModAlt)
+	time.Sleep(100 * time.Millisecond)
+	if got := termRows(t, a); got != before+2 {
+		t.Fatalf("height %d after Alt+Up, want %d", got, before+2)
+	}
+	// Hide and show again: the same shell, its output is still there.
+	scr.InjectKey(tcell.KeyRune, 't', tcell.ModAlt)
+	time.Sleep(100 * time.Millisecond)
+	if s := strings.Join(waitFor(t, a, scr, "6RunAll", 2*time.Second), "\n"); strings.Contains(s, "hi42") {
+		t.Fatal("terminal still visible after Alt+T")
+	}
+	scr.InjectKey(tcell.KeyRune, 't', tcell.ModAlt)
+	waitFor(t, a, scr, "hi42", 3*time.Second)
+	// exit closes the pane.
+	typeText(scr, "exit")
+	scr.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if !strings.Contains(strings.Join(screenNow(a, scr), "\n"), "Terminal (sh)") {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatal("terminal still shown after exit")
+}
+
+func termRows(t *testing.T, a *App) int {
+	t.Helper()
+	ch := make(chan int, 1)
+	a.tv.QueueUpdate(func() { _, _, _, h := a.term.GetRect(); ch <- h })
+	return <-ch
+}
+
+func screenNow(a *App, s tcell.SimulationScreen) []string {
+	ch := make(chan []string, 1)
+	a.tv.QueueUpdate(func() { ch <- screenText(s) })
+	return <-ch
+}

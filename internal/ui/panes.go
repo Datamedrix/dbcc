@@ -81,6 +81,7 @@ type StatusInfo struct {
 	Hint     string // "sorted within N loaded rows" …
 	Busy     bool
 	Progress string // progress of a long run (source file), shown while busy
+	Terminal bool   // the terminal pane has the focus (A31)
 	Message  string // transient message (errors, notes)
 	IsError  bool
 }
@@ -117,6 +118,9 @@ func (s *StatusLine) Set(info StatusInfo) {
 		parts = append(parts, "manual txn")
 	case info.Profile != "":
 		parts = append(parts, "autocommit")
+	}
+	if info.Terminal {
+		parts = append(parts, "[::b]TERMINAL[::-] keys go to the shell · Alt+T hide · Alt+M full screen · Alt+↑/↓ size · Alt+F1–F3 other panes")
 	}
 	if info.Busy {
 		if info.Progress != "" {

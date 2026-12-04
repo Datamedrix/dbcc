@@ -46,6 +46,7 @@ dbcc vereint in einem Programm:
 - **Dateien als Datenquelle:** CSV-Dateien im Ergebnis-Grid öffnen (`open`, `ll file:kunden.csv`), mit Seiten, lokalem Sortieren und Filtern und Export; auch `head`, `tail`, `wc` und `cat` arbeiten mit Dateien, headless sogar ohne Verbindung. Gelesen wird von **Lua-Import-Plugins**, weitere Formate sind also ein Skript entfernt.
 - Eine **Befehlsschicht, die vollständig in Lua geschrieben ist**. Jeder Befehl ist ein Lua-Skript; eigene Skripte ergänzen oder ersetzen die eingebauten.
 - Einen eingebauten **SSH-Tunnel**: im Verbindungsmanager einen `Host` aus `~/.ssh/config` wählen; Agent, Schlüssel, Passwörter, `ProxyJump` und `known_hosts`-Prüfung wie bei OpenSSH.
+- Ein **Terminal** (`Alt+T`): deine Shell unten über die volle Breite, in der Höhe verstellbar, mit Vollbildmodus, der Rahmen und Statuszeile von dbcc behält.
 - Einen **Headless-Modus** für Skripte und einzelne Befehle ohne Oberfläche, mit Exit-Code.
 
 Unterstützte Datenbanken: **MySQL**, **MariaDB** (wird beim Verbinden automatisch erkannt), **PostgreSQL** und **Microsoft SQL Server**.
@@ -133,6 +134,10 @@ Beim Start der UI erscheint für 3 Sekunden der Startbildschirm (Datamedrix-Logo
 Fokus wechseln: `Tab` / `Shift+Tab` zyklisch Baum → Editor → Ergebnis → Kommandozeile; direkt mit `Alt+F1` (Baum), `Alt+F2` (Editor), `Alt+F3` (Ergebnis) und `F9` (Kommandozeile).
 
 **Volle Höhe (`F11` oder `Alt+M`):** `F11` gibt dem Bereich mit dem Fokus – Editor oder Ergebnis – die volle Höhe der rechten Spalte; der andere Bereich wird ausgeblendet. Nochmals `F11` stellt die ursprüngliche Aufteilung wieder her. Wechselst du im maximierten Zustand in den ausgeblendeten Bereich (`Tab`, `Alt+F2`, `Alt+F3`), wird die Aufteilung automatisch wiederhergestellt. Im Baum oder in der Kommandozeile meldet `F11` einen Hinweis. Viele Terminals (z. B. GNOME Terminal) belegen `F11` selbst mit „Vollbild“; dafür gibt es die zweite Taste **`Alt+M`**, die genauso wirkt. Beide lassen sich unter `[keys.global]` unabhängig umlegen (`maximize`, `maximize_alt`).
+
+**Terminal (`Alt+T`):** `Alt+T` öffnet unten ein Terminal mit deiner Shell (`$SHELL`, sonst `/bin/sh`) im Startverzeichnis von dbcc. Es liegt über die volle Breite unter Baum, Editor und Ergebnis und über der Kommandozeile; der Baum verliert dafür an Höhe. Die Shell ist eine reine Shell ohne Verbindungsdaten. `Alt+↑` / `Alt+↓` machen das Terminal höher bzw. niedriger (in Schritten von 2 Zeilen). `F11` oder `Alt+M` bei fokussiertem Terminal schalten es auf Vollbild: Dann bleiben nur das Terminal, die Statuszeile und die Fußzeile sichtbar, der Rahmen heißt „dbcc ▸ Terminal (bash) — Alt+M / F11: back · Alt+T: hide“, damit man sieht, dass man in dbcc ist. Nochmals `F11`/`Alt+M` kehrt zurück, ebenso `Alt+F1`–`Alt+F3`.
+
+Solange das Terminal den Fokus hat, gehen **alle Tasten an die Shell** – auch `Tab`, `Esc`, `F1`–`F10`, `Ctrl+C` und die übrigen `Ctrl`-Tasten. dbcc behält nur `Alt+T`, `Alt+↑`/`Alt+↓`, `F11`/`Alt+M` und `Alt+F1`/`F2`/`F3`. Die Statuszeile zeigt dann `TERMINAL`, die Fußzeile bleibt leer. `Alt+T` im Terminal blendet es aus; die Shell läuft weiter, und beim nächsten `Alt+T` ist alles noch da. `exit` beendet die Shell und schließt das Terminal; das nächste `Alt+T` startet eine neue Shell. Beim Beenden von dbcc wird die Shell beendet (SIGHUP).
 
 Ein neues Ergebnis bekommt den Fokus nur, wenn die Kommandozeile oder das Grid fokussiert war. Wer im Baum oder im Editor arbeitet, behält den Fokus dort.
 
@@ -1243,6 +1248,9 @@ Die F1-Hilfe zeigt diese Tabellen aus der aktuellen Belegung (also inklusive eig
 | `Alt+F3` | `focus_results` | Zu den Ergebnissen |
 | `F11` | `maximize` | Editor oder Ergebnis in voller Höhe; nochmals stellt die Aufteilung wieder her |
 | `Alt+M` | `maximize_alt` | Wie `F11` (für Terminals, die `F11` selbst abfangen) |
+| `Alt+T` | `terminal` | Terminal einblenden und fokussieren (startet die Shell); im Terminal: ausblenden, die Shell läuft weiter |
+| `Alt+Up` | `term_grow` | Terminal höher |
+| `Alt+Down` | `term_shrink` | Terminal niedriger |
 | `Tab` | `next_pane` | Nächster Bereich |
 | `Shift+Tab` | `prev_pane` | Vorheriger Bereich |
 

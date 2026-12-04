@@ -18,6 +18,10 @@ const (
 	PaneGrid   = "grid"
 	PaneForm   = "form"
 	PaneCmd    = "cmdline"
+	// PaneTerm is the terminal pane (A31). It has no bindings of its own:
+	// only the global actions in termKeys work there, every other key goes
+	// to the shell.
+	PaneTerm = "terminal"
 )
 
 // Key is a normalised key: a tcell key code, a rune and modifiers.
@@ -59,6 +63,9 @@ func DefaultKeymap() *Keymap {
 	add(g, "maximize", "f11", "", "Editor or results in full height; again restores the split")
 	// Second key for maximize: many terminals take F11 for full screen.
 	add(g, "maximize_alt", "alt+m", "", "Same as F11 (for terminals that take F11 themselves)")
+	add(g, "terminal", "alt+t", "", "Terminal pane: show and focus it (starts your shell); hide it when it has the focus (the shell keeps running)")
+	add(g, "term_grow", "alt+up", "", "Terminal pane: taller")
+	add(g, "term_shrink", "alt+down", "", "Terminal pane: lower")
 	add(g, "focus_tree", "alt+f1", "", "Go to the object tree")
 	add(g, "focus_editor", "alt+f2", "", "Go to the editor (scratchpad)")
 	add(g, "focus_results", "alt+f3", "", "Go to the results")
@@ -336,6 +343,9 @@ func (k Key) String() string {
 		name = "Space"
 	case k.Code == tcell.KeyRune:
 		name = string(k.Rune)
+		if k.Mod&(tcell.ModAlt|tcell.ModCtrl) != 0 && k.Rune >= 'a' && k.Rune <= 'z' {
+			name = strings.ToUpper(name) // shown as Alt+T, the way the docs write it
+		}
 	case k.Code >= tcell.KeyF1 && k.Code <= tcell.KeyF64:
 		name = fmt.Sprintf("F%d", k.Code-tcell.KeyF1+1)
 	case k.Code == tcell.KeyCtrlSpace:

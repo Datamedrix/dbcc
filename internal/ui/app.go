@@ -27,6 +27,7 @@ import (
 	"dbcc/internal/ui/form"
 	"dbcc/internal/ui/grid"
 	"dbcc/internal/ui/splash"
+	"dbcc/internal/ui/term"
 )
 
 // Options configure the UI.
@@ -68,6 +69,14 @@ type App struct {
 	status    *StatusLine
 	footer    *Footer
 	right     *tview.Flex
+	body      *tview.Flex // tree and right column
+	mainFlex  *tview.Flex // body, terminal, command line, status, footer
+
+	term       *term.Pane      // terminal pane (A31), created on first Alt+T
+	termShown  bool            // the terminal is in the layout
+	termMax    bool            // the terminal has the whole screen
+	termHeight int             // rows of the terminal pane, frame included
+	termPrev   tview.Primitive // focus before the terminal got it
 
 	jobs       chan func()
 	busy       atomic.Int32
@@ -241,6 +250,9 @@ func (a *App) loadCommands(reload bool) {
 
 func (a *App) shutdown() {
 	a.quitOnce.Do(func() { close(a.quit) })
+	if a.term != nil {
+		a.term.Close() // SIGHUP to the shell, as a closing terminal window does
+	}
 	if a.editors != nil {
 		_ = a.editors.SaveSession() // requestQuit already asked if saving failed
 	}
@@ -305,14 +317,11 @@ func (a *App) build() {
 	a.right = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(a.editors, 0, editorWeight, false).
 		AddItem(a.results, 0, resultsWeight, false)
-	body := tview.NewFlex().AddItem(a.treeBox, 32, 0, false).AddItem(a.right, 0, 1, false)
-	main := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(body, 0, 1, false).
-		AddItem(a.cmd, 1, 0, false).
-		AddItem(a.status, 1, 0, false).
-		AddItem(a.footer, 1, 0, false)
+	a.body = tview.NewFlex().AddItem(a.treeBox, 32, 0, false).AddItem(a.right, 0, 1, false)
+	a.mainFlex = tview.NewFlex().SetDirection(tview.FlexRow)
+	a.layoutMain()
 
-	a.pages = tview.NewPages().AddPage("main", main, true, true)
+	a.pages = tview.NewPages().AddPage("main", a.mainFlex, true, true)
 	a.tv.SetRoot(a.pages, true)
 	a.initExtras()
 	a.loadCmdHistory()
@@ -334,6 +343,8 @@ func (a *App) pane() string {
 		return PaneEditor
 	case a.cmd.HasFocus():
 		return PaneCmd
+	case a.term != nil && a.term.HasFocus():
+		return PaneTerm
 	}
 	for _, t := range a.results.Tabs() {
 		if t.primitive().HasFocus() {
@@ -345,7 +356,11 @@ func (a *App) pane() string {
 
 func (a *App) beforeDraw() {
 	pane := a.pane()
-	a.footer.SetLabels(a.keymap.Footer(pane))
+	if pane == PaneTerm {
+		a.footer.SetLabels([10]string{}) // the F-keys belong to the shell
+	} else {
+		a.footer.SetLabels(a.keymap.Footer(pane))
+	}
 	focusColor := func(b *tview.Box, focused bool) {
 		if focused {
 			b.SetBorderColor(a.theme.BorderFocus)
@@ -356,12 +371,17 @@ func (a *App) beforeDraw() {
 	focusColor(a.tree.Box, pane == PaneTree)
 	focusColor(a.editors.Box, pane == PaneEditor)
 	focusColor(a.results.Box, pane == PaneGrid)
+	if a.term != nil {
+		focusColor(a.term.Box, pane == PaneTerm)
+		a.termTitle()
+	}
 	a.results.Refresh()
 	a.updateStatus()
 }
 
 func (a *App) updateStatus() {
 	info := StatusInfo{Busy: a.busy.Load() > 0, Message: a.lastErr, IsError: a.lastErr != ""}
+	info.Terminal = a.term != nil && a.term.HasFocus()
 	if s := a.ws.Current(); s != nil {
 		info.Profile = s.Profile.Name
 		info.ReadOnly = s.Profile.ReadOnly
@@ -490,6 +510,11 @@ func (a *App) globalKeys(ev *tcell.EventKey) *tcell.EventKey {
 	if a.routePopup(ev) {
 		return nil
 	}
+	if a.term != nil && a.term.HasFocus() {
+		if name, _ := a.pages.GetFrontPage(); name == "main" {
+			return a.termKey(ev) // before Esc+digit and clipboard keys: they belong to the shell
+		}
+	}
 	if out, done := a.clipboardKeys(ev); done {
 		return out
 	}
@@ -549,13 +574,28 @@ func (a *App) handle(pane, action string) bool {
 	case "quit":
 		a.requestQuit()
 	case "maximize", "maximize_alt":
-		a.toggleMaximize(pane)
+		if pane == PaneTerm {
+			a.toggleTermMax()
+		} else {
+			a.toggleMaximize(pane)
+		}
+	case "terminal":
+		a.toggleTerminal()
+	case "term_grow", "term_shrink":
+		step := termStep
+		if action == "term_shrink" {
+			step = -step
+		}
+		return a.resizeTerminal(step)
 	case "focus_tree":
+		a.leaveTermMax()
 		a.tv.SetFocus(a.tree)
 	case "focus_editor":
+		a.leaveTermMax()
 		a.restoreIfHidden(PaneEditor)
 		a.tv.SetFocus(a.editors)
 	case "focus_results":
+		a.leaveTermMax()
 		a.restoreIfHidden(PaneGrid)
 		a.tv.SetFocus(a.results.Current().primitive())
 	case "next_pane", "prev_pane":
@@ -587,6 +627,9 @@ func (a *App) handle(pane, action string) bool {
 
 func (a *App) cycleFocus(forward bool) {
 	order := []tview.Primitive{a.tree, a.editors, a.results.Current().primitive(), a.cmd}
+	if a.termShown {
+		order = []tview.Primitive{a.tree, a.editors, a.results.Current().primitive(), a.term, a.cmd}
+	}
 	idx := 0
 	for i, p := range order {
 		if p.HasFocus() || (i == 0 && a.treeInput.HasFocus()) {
@@ -1165,6 +1208,15 @@ func (a *App) restoreSplit() {
 	a.right.AddItem(a.editors, 0, editorWeight, a.editors.HasFocus()).
 		AddItem(a.results, 0, resultsWeight, false)
 	a.maximized = ""
+}
+
+// leaveTermMax ends the terminal's full screen when the focus moves to
+// another pane (Alt+F1/F2/F3).
+func (a *App) leaveTermMax() {
+	if a.termMax {
+		a.termMax = false
+		a.layoutMain()
+	}
 }
 
 // restoreIfHidden restores the split when the pane about to get the focus
