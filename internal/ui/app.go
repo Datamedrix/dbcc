@@ -548,7 +548,7 @@ func (a *App) handle(pane, action string) bool {
 		a.tv.SetFocus(a.cmd)
 	case "quit":
 		a.requestQuit()
-	case "maximize":
+	case "maximize", "maximize_alt":
 		a.toggleMaximize(pane)
 	case "focus_tree":
 		a.tv.SetFocus(a.tree)
@@ -1154,7 +1154,7 @@ func (a *App) toggleMaximize(pane string) {
 	case PaneGrid:
 		a.right.RemoveItem(a.editors)
 	default:
-		a.lastErr = "F11 maximizes the editor or the results: focus one of them first"
+		a.lastErr = "F11 / Alt+M maximize the editor or the results: focus one of them first"
 		return
 	}
 	a.maximized = pane

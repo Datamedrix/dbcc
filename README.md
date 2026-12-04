@@ -158,7 +158,7 @@ Headless mode is selected when `-f` or `-c` is given **or stdin is not a termina
 
 Focus: `Tab`/`Shift+Tab` cycle tree → editor → results → command line; jump directly with `Alt+F1` (tree), `Alt+F2` (editor), `Alt+F3` (results) and `F9` (command line).
 
-**Full height (`F11`):** `F11` gives the focused pane – editor or results – the full height of the right column and hides the other one; `F11` again restores the split. Moving the focus to the hidden pane (`Tab`, `Alt+F2`, `Alt+F3`) restores the split automatically. In the tree or the command line `F11` shows a hint. Many terminals (e.g. GNOME Terminal) use `F11` for full screen; rebind it under `[keys.global]`, e.g. `maximize = "alt+m"`. A new result takes the focus only when the command line or the grid had it; working in the tree or the editor keeps the focus there.
+**Full height (`F11` or `Alt+M`):** `F11` gives the focused pane – editor or results – the full height of the right column and hides the other one; `F11` again restores the split. Moving the focus to the hidden pane (`Tab`, `Alt+F2`, `Alt+F3`) restores the split automatically. In the tree or the command line `F11` shows a hint. Many terminals (e.g. GNOME Terminal) use `F11` for full screen; the second key **`Alt+M`** does the same. Both can be rebound independently under `[keys.global]` (`maximize`, `maximize_alt`). A new result takes the focus only when the command line or the grid had it; working in the tree or the editor keeps the focus there.
 
 Colours: on terminals with 256 colours or more dbcc uses the Datamedrix blue (#0069B4) for borders and the status line, below that the 16 basic colours, below 16 colours monochrome.
 
@@ -1246,6 +1246,7 @@ F1 shows these tables from the live keymap (so including your changes), plus eve
 | `Alt+F2` | `focus_editor` | Go to the editor |
 | `Alt+F3` | `focus_results` | Go to the results |
 | `F11` | `maximize` | Editor or results in full height; again restores the split |
+| `Alt+M` | `maximize_alt` | Same as `F11` (for terminals that take `F11` themselves) |
 | `Tab` | `next_pane` | Next pane |
 | `Shift+Tab` | `prev_pane` | Previous pane |
 

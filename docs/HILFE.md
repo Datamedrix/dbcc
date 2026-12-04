@@ -132,7 +132,7 @@ Beim Start der UI erscheint für 3 Sekunden der Startbildschirm (Datamedrix-Logo
 
 Fokus wechseln: `Tab` / `Shift+Tab` zyklisch Baum → Editor → Ergebnis → Kommandozeile; direkt mit `Alt+F1` (Baum), `Alt+F2` (Editor), `Alt+F3` (Ergebnis) und `F9` (Kommandozeile).
 
-**Volle Höhe (`F11`):** `F11` gibt dem Bereich mit dem Fokus – Editor oder Ergebnis – die volle Höhe der rechten Spalte; der andere Bereich wird ausgeblendet. Nochmals `F11` stellt die ursprüngliche Aufteilung wieder her. Wechselst du im maximierten Zustand in den ausgeblendeten Bereich (`Tab`, `Alt+F2`, `Alt+F3`), wird die Aufteilung automatisch wiederhergestellt. Im Baum oder in der Kommandozeile meldet `F11` einen Hinweis. Viele Terminals (z. B. GNOME Terminal) belegen `F11` selbst mit „Vollbild“; dann die Taste unter `[keys.global]` umlegen, etwa `maximize = "alt+m"`.
+**Volle Höhe (`F11` oder `Alt+M`):** `F11` gibt dem Bereich mit dem Fokus – Editor oder Ergebnis – die volle Höhe der rechten Spalte; der andere Bereich wird ausgeblendet. Nochmals `F11` stellt die ursprüngliche Aufteilung wieder her. Wechselst du im maximierten Zustand in den ausgeblendeten Bereich (`Tab`, `Alt+F2`, `Alt+F3`), wird die Aufteilung automatisch wiederhergestellt. Im Baum oder in der Kommandozeile meldet `F11` einen Hinweis. Viele Terminals (z. B. GNOME Terminal) belegen `F11` selbst mit „Vollbild“; dafür gibt es die zweite Taste **`Alt+M`**, die genauso wirkt. Beide lassen sich unter `[keys.global]` unabhängig umlegen (`maximize`, `maximize_alt`).
 
 Ein neues Ergebnis bekommt den Fokus nur, wenn die Kommandozeile oder das Grid fokussiert war. Wer im Baum oder im Editor arbeitet, behält den Fokus dort.
 
@@ -1242,6 +1242,7 @@ Die F1-Hilfe zeigt diese Tabellen aus der aktuellen Belegung (also inklusive eig
 | `Alt+F2` | `focus_editor` | Zum Editor |
 | `Alt+F3` | `focus_results` | Zu den Ergebnissen |
 | `F11` | `maximize` | Editor oder Ergebnis in voller Höhe; nochmals stellt die Aufteilung wieder her |
+| `Alt+M` | `maximize_alt` | Wie `F11` (für Terminals, die `F11` selbst abfangen) |
 | `Tab` | `next_pane` | Nächster Bereich |
 | `Shift+Tab` | `prev_pane` | Vorheriger Bereich |
 

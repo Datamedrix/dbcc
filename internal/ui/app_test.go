@@ -394,3 +394,27 @@ func TestF11MaximizesAndRestores(t *testing.T) {
 	scr.InjectKey(tcell.KeyF2, 0, tcell.ModAlt)
 	waitFor(t, a, scr, "[scratch ", 2*time.Second)
 }
+
+// TestAltMMaximizes: Alt+M is the second key for F11 (terminals that take
+// F11 for full screen), in the editor and in the grid.
+func TestAltMMaximizes(t *testing.T) {
+	a, scr, stop := startApp(t, emptyConfig(), Options{NoSplash: true})
+	defer stop()
+	waitFor(t, a, scr, "6RunAll", 2*time.Second) // editor focused
+	scr.InjectKey(tcell.KeyRune, 'm', tcell.ModAlt)
+	time.Sleep(200 * time.Millisecond)
+	lines := waitFor(t, a, scr, "6RunAll", 2*time.Second)
+	if strings.Contains(strings.Join(lines, "\n"), "Messages") {
+		t.Fatalf("results still visible with the editor maximized:\n%s", strings.Join(lines, "\n"))
+	}
+	scr.InjectKey(tcell.KeyRune, 'm', tcell.ModAlt)
+	waitFor(t, a, scr, "Messages", 2*time.Second)
+	scr.InjectKey(tcell.KeyF3, 0, tcell.ModAlt)
+	waitFor(t, a, scr, "3Pivot", 2*time.Second)
+	scr.InjectKey(tcell.KeyRune, 'm', tcell.ModAlt)
+	time.Sleep(200 * time.Millisecond)
+	lines = waitFor(t, a, scr, "Messages", 2*time.Second)
+	if strings.Contains(strings.Join(lines, "\n"), "[scratch ") {
+		t.Fatal("editor still visible with the results maximized")
+	}
+}

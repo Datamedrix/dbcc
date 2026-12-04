@@ -176,7 +176,7 @@ A single-binary, keyboard-driven, full-screen terminal database client written i
 ### 5.2 Terminal constraints
 
 - Ctrl+Enter is not distinguishable from Enter in most terminals. Do not bind it.
-- F1, F10 and F11 are intercepted by some terminal emulators. Provide the Midnight Commander fallback: Esc followed by a digit, and Alt+digit, act as F1–F10.
+- F1, F10 and F11 are intercepted by some terminal emulators. Provide the Midnight Commander fallback: Esc followed by a digit, and Alt+digit, act as F1–F10. F11 (full height of editor or results) has a second default key, Alt+M (`maximize_alt`, owner request 2026-12-04).
 - Ctrl+Space can be captured by desktop input methods. Provide a second, configurable completion key.
 - The binary must start without external files or helper programs under `TERM=xterm-256color`, `screen-256color`, `tmux-256color` and `linux`. Check how the pinned tcell version resolves terminal capabilities and embed what is needed.
 - Degrade gracefully to 256 and 16 colours.
