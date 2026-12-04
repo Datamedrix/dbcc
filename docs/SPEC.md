@@ -170,7 +170,7 @@ A single-binary, keyboard-driven, full-screen terminal database client written i
 
 - `Table` supports fixed rows and columns (`SetFixed`), virtual content (`SetContent` with a `TableContent` implementation), cell selection (`SetSelectable`) and an explicit scroll offset (`SetOffset(row, column)`). Use virtual content for the result grid and the pivot view.
 - `TextArea` has **one** text style. It cannot colour tokens. The SQL editor is therefore a custom primitive (embed `tview.Box`, implement drawing and input handling), or a fork of `TextArea` with per-cell styles.
-- `TextView` supports colour tags and, with wrapping off, scrolls in both directions. Use it for `cat` output, the message log and the help overlay.
+- `TextView` supports colour tags and, with wrapping off, scrolls in both directions. Use it for `cat` output and the help overlay. The message log wraps its entries at word boundaries instead, so a long server error is visible without horizontal scrolling (owner request 2026-12-04).
 - `InputField` has `SetAutocompleteFunc` and `Autocomplete()`. The command line can use it, but the list must appear only on demand (return no entries unless completion was requested by key).
 - `Form` covers plain fields and drop-downs. NULL state, "untouched" state and the foreign-key lookup need custom `FormItem` implementations.
 - `TreeView` for the object tree, `Pages` for modal windows and overlays.

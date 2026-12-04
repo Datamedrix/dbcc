@@ -177,7 +177,11 @@ type MessageLog struct {
 }
 
 func NewMessageLog(theme *Theme) *MessageLog {
-	l := &MessageLog{TextView: tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetScrollable(true), theme: theme}
+	l := &MessageLog{TextView: tview.NewTextView().SetDynamicColors(true).SetScrollable(true), theme: theme}
+	// Long entries (server errors) wrap at word boundaries: the whole
+	// message is visible without horizontal scrolling (owner request
+	// 2026-12-04).
+	l.SetWrap(true).SetWordWrap(true)
 	l.SetMaxLines(5000)
 	return l
 }
