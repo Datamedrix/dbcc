@@ -33,6 +33,9 @@ type Tab struct {
 	Conn     string // connection a scratch belongs to (NoConnection for none)
 	File     string // scratch file name in the connection's scratch folder
 	Editor   *Editor
+	// pinned: the tab has a session of its own (A32), its lexer and
+	// splitter follow that session's dialect, not the current path's.
+	pinned bool
 }
 
 // Dirty reports whether the tab has unsaved changes.
@@ -70,6 +73,7 @@ type Tabs struct {
 	Configure func(*Editor)
 
 	tabs       []*Tab
+	ring       KillRing // shared copy buffer of all tabs
 	cur        int
 	scratchDir string
 	lexer      string
@@ -91,20 +95,42 @@ func NewTabs() *Tabs {
 	}
 }
 
-// SetLexer sets the lexer for all current and future editors.
+// SetLexer sets the lexer for all current and future editors, except
+// pinned tabs (see Pin).
 func (t *Tabs) SetLexer(name string) {
 	t.lexer = name
 	for _, tab := range t.tabs {
-		tab.Editor.SetLexer(name)
+		if !tab.pinned {
+			tab.Editor.SetLexer(name)
+		}
 	}
 }
 
-// SetSplitter sets the splitter for all current and future editors.
+// SetSplitter sets the splitter for all current and future editors,
+// except pinned tabs (see Pin).
 func (t *Tabs) SetSplitter(s sqltext.Splitter) {
 	t.splitter = s
 	for _, tab := range t.tabs {
-		tab.Editor.SetSplitter(s)
+		if !tab.pinned {
+			tab.Editor.SetSplitter(s)
+		}
 	}
+}
+
+// Unpin makes tab follow SetLexer and SetSplitter again (its session was
+// closed while the tab stays).
+func (t *Tabs) Unpin(tab *Tab) {
+	tab.pinned = false
+	tab.Editor.SetLexer(t.lexer)
+	tab.Editor.SetSplitter(t.splitter)
+}
+
+// Pin gives tab its own lexer and splitter (the dialect of its own
+// session, A32); SetLexer and SetSplitter no longer change it.
+func (t *Tabs) Pin(tab *Tab, lexer string, s sqltext.Splitter) {
+	tab.pinned = true
+	tab.Editor.SetLexer(lexer)
+	tab.Editor.SetSplitter(s)
 }
 
 // SetStyles sets the styles for all current and future editors.
@@ -117,6 +143,7 @@ func (t *Tabs) SetStyles(s Styles) {
 
 func (t *Tabs) newEditor(text string) *Editor {
 	e := New()
+	e.UseKillRing(&t.ring)
 	e.SetLexer(t.lexer)
 	e.SetSplitter(t.splitter)
 	if t.styles != nil {

@@ -107,10 +107,25 @@ func (a *App) gridOptionsFor(res *exec.Result) grid.Options {
 	return opts
 }
 
-// sessionOf returns the session a result belongs to.
+// sessionOf returns the session a result belongs to: the session that
+// produced it (an editor tab's own session, A32) while it is open; else
+// that of its origin's connection, else the current one.
 func (a *App) sessionOf(res *exec.Result) *session.Session {
 	if res != nil && res.File != nil {
 		return nil // a file result belongs to no connection (A29)
+	}
+	if res != nil && res.Session != nil {
+		switch {
+		case !res.Session.Closed():
+			return res.Session
+		case res.Session.IsFork():
+			return nil // its editor tab was closed: never fall back to another session
+		}
+		// A profile's session that was closed (disconnect): its reopened
+		// session, as before (A32 changes only tab results).
+		if s := a.ws.Sessions()[res.Session.Profile.Name]; s != nil {
+			return s
+		}
 	}
 	if res != nil && res.Origin != nil && res.Origin.Object.Conn != "" {
 		if s := a.ws.Sessions()[res.Origin.Object.Conn]; s != nil {
@@ -246,7 +261,11 @@ func (a *App) editorComplete() {
 		a.lastErr = "completion needs a connection"
 		return
 	}
-	a.popup.OpenForEditor(a.completer(), tab.Editor)
+	comp := a.completer()
+	if s := a.tabSessionOf(tab); s != nil {
+		comp = complete.New(a.meta, s.Dialect, s.Path()) // the tab's database (A32)
+	}
+	a.popup.OpenForEditor(comp, tab.Editor)
 }
 
 // routePopup gives the completion popup the first look at a key.

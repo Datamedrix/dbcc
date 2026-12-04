@@ -321,7 +321,7 @@ Bearbeitungstasten (wie sie die F1-Hilfe im Editor anzeigt):
 
 Gelöschter („gekillter“), kopierter und ausgeschnittener Text kommt in einen internen Puffer und zusätzlich per OSC 52 in die Zwischenablage des Terminals. `Tab` fügt keine Einrückung ein, sondern wechselt den Bereich.
 
-Viele Terminals verarbeiten `Ctrl+Shift+C`/`Ctrl+Shift+V` selbst (Kopieren der Terminal-Markierung, Einfügen per Bracketed Paste). Erreichen die Tasten dbcc, wirken sie auf den Editor. Ältere Terminals senden `Ctrl+Shift+X` als `Ctrl+X`, das ebenfalls ausschneidet. **`Ctrl+C` beendet dbcc nie**: Im Editor kopiert es, anderswo zeigt die Statuszeile „Ctrl+C does not quit dbcc — F10 quits“.
+Viele Terminals verarbeiten `Ctrl+Shift+C`/`Ctrl+Shift+V` selbst (Kopieren der Terminal-Markierung, Einfügen per Bracketed Paste). Erreichen die Tasten dbcc, wirken sie auf den Editor. Alle Editor-Tabs teilen sich einen Kopierpuffer: In einem Tab kopieren oder ausschneiden, in einem anderen einfügen. Ältere Terminals senden `Ctrl+Shift+X` als `Ctrl+X`, das ebenfalls ausschneidet. **`Ctrl+C` beendet dbcc nie**: Im Editor kopiert es, anderswo zeigt die Statuszeile „Ctrl+C does not quit dbcc — F10 quits“.
 
 ### Editor-Tabs
 
@@ -342,6 +342,21 @@ Es gibt drei Arten von Tabs:
 - **Scratch-Tabs** für eigenes SQL (siehe unten).
 - **Objekt-Tabs**, geöffnet mit `edit` (Baum `Enter`/`F4` oder Kommandozeile): einer pro Objekt, mit dem Objektnamen als Titel. Ist das Objekt schon offen, wird sein Tab fokussiert.
 - **Datei-Tabs** für eine Textdatei von der Platte, geöffnet mit `Alt+L` oder `edit file:<pfad>` (siehe unten).
+
+### Ausführungskontext je Tab
+
+Jeder Editor-Tab führt sein SQL in einer **eigenen Datenbank-Session** aus, also über eine eigene Verbindung zum Server. Getrennt sind damit die aktuelle Datenbank (`USE`), Session-Variablen (`SET @x = …`), Session-Einstellungen, temporäre Tabellen und Transaktionen. Ein `USE shop` am Anfang eines Skripts gilt für alle weiteren Läufe in diesem Tab und für keinen anderen.
+
+- Die Session entsteht beim **ersten Ausführen** im Tab, und zwar auf dem Profil und der Datenbank des aktuellen Pfads; ein Objekt-Tab nimmt die Verbindung und Datenbank seines Objekts. Ein Passwort wird dabei nicht erneut abgefragt, ein SSH-Tunnel wird mitbenutzt. Das Message-Log meldet `… : own session on /prod/shop`.
+- Ein Scratch, der unter einer Verbindung gespeichert ist, öffnet seine Session auf dieser Verbindung.
+- Danach bleibt der Tab dort: `cd` und der Baum verschieben ihn nicht mehr, nur ein `USE` im Tab – auch ein `USE` mitten in einem Skript oder einem SQL-Server-Batch.
+- Syntaxfärbung und Statement-Zerlegung richten sich nach der Datenbank des Tabs (z. B. `GO` bei SQL Server), nicht nach dem aktuellen Pfad.
+- Ergebnisse gehören zur Session des Tabs, aus dem sie stammen: `F5`, Blättern, Sortieren und Filtern laufen dort. Ist der Tab geschlossen, meldet dbcc das, statt auf eine andere Verbindung auszuweichen.
+- Hat der Editor den Fokus, zeigt die Statuszeile die Session des Tabs (`tab /prod/shop`) samt Transaktionszustand. Die Vervollständigung verwendet die Datenbank des Tabs.
+- Schließen des Tabs schließt seine Session. Läuft dort noch ein Statement, wird es zuerst fertig; ist eine Transaktion offen, fragt dbcc vorher nach (Commit, Rollback, bleiben) und nennt dabei den Tab. Ebenso beim Beenden. Beim Trennen einer Verbindung im Verbindungsmanager fragt dbcc zuerst nach allen offenen Transaktionen dieser Verbindung und schließt dann die Sessions ihrer Tabs; diese öffnen beim nächsten Lauf eine neue.
+- `F8` bricht das laufende Statement in der Session des Tabs ab.
+- Befehle in der Kommandozeile (`head`, `ll`, `cat` …) laufen weiterhin auf der Session des aktuellen Pfads.
+- Die Tabs laufen nacheinander, nicht gleichzeitig: Ein langer Lauf in einem Tab blockiert die anderen, bis er fertig ist oder mit `F8` abgebrochen wird.
 
 ### Datei-Tabs
 
@@ -480,8 +495,8 @@ Ein lazy geladenes Ergebnis hält die Hauptsitzung. Jedes neue Statement schlie�
 
 Der Spaltenkopf zeigt Richtung und Rang: `name ▲1`, `city ▼2`.
 
-- **table-origin:** Das Grid führt `SELECT * FROM obj [WHERE …] ORDER BY …` aus und beginnt wieder bei Seite 1.
-- **free:** Die geladenen Zeilen der aktuellen Seite werden lokal sortiert, typbewusst, NULL zuerst. Hinweis in der Statuszeile: `sorted within N loaded rows`. Eine Sortierung über das ganze Ergebnis braucht `ORDER BY` im Statement.
+- **table-origin:** Das Grid führt `SELECT * FROM obj [WHERE …] ORDER BY …` aus und beginnt wieder bei Seite 1. Die Reihenfolge bestimmt dann die Collation der Spalte auf dem Server: MySQL/MariaDB mit `…_ci`-Collation ignoriert die Groß-/Kleinschreibung, PostgreSQL mit Collation `C` oder SQL Server mit `…_CS` nicht.
+- **free:** Die geladenen Zeilen der aktuellen Seite werden lokal sortiert, typbewusst, NULL zuerst. Text wird sortiert, wie Menschen lesen: Groß- und Kleinschreibung sowie Umlaute stehen beieinander (`apfel, Apfel, Äpfel, Birne`), nicht nach Zeichencode. Hinweis in der Statuszeile: `sorted within N loaded rows`. Eine Sortierung über das ganze Ergebnis braucht `ORDER BY` im Statement.
 
 ### Filtern
 

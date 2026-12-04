@@ -794,6 +794,8 @@ func TestEveryDefaultCommandIsTestedDX(t *testing.T) {
 		"du": "TestDXDuGrepPs", "grep": "TestDXDuGrepPs", "ps": "TestDXDuGrepPs", "kill": "TestDXKill",
 		"export": "TestDXExportHistoryHelp", "history": "TestDXExportHistoryHelp", "help": "TestDXExportHistoryHelp",
 		"tail": "TestTailAllServers", "reload": "TestReloadHeadlessAllServers",
+		"open": "TestDXOpenSource", "source": "TestDXOpenSource", "importer_csv": "TestDXOpenSource",
+		"exporter_csv": "TestDXExportHistoryHelp", "exporter_json": "TestDXExportHistoryHelp",
 	}
 	names, err := command.DefaultScripts()
 	if err != nil {
@@ -803,5 +805,21 @@ func TestEveryDefaultCommandIsTestedDX(t *testing.T) {
 		if _, ok := tested[strings.TrimSuffix(n, ".lua")]; !ok {
 			t.Errorf("default command %s has no PostgreSQL/MSSQL headless integration test", n)
 		}
+	}
+}
+
+// TestDXOpenSource: open and source on PostgreSQL and SQL Server (A29, A30).
+func TestDXOpenSource(t *testing.T) {
+	for _, s := range dxServers(t) {
+		t.Run(s.name, func(t *testing.T) {
+			cfg := dxSetup(t, s)
+			x := newDX(t, cfg, false)
+			x.do("cd /it/" + dxDB + "/" + s.schema)
+			openSourceChecks(t, func(line string) (string, error) {
+				x.out.Reset()
+				err := x.dispatch(line)
+				return x.out.String(), err
+			})
+		})
 	}
 }

@@ -82,7 +82,7 @@ func TestSortCycleAndHeaderMarkers(t *testing.T) {
 	if hdr := line(s, 0); !strings.Contains(hdr, "name ▲1") {
 		t.Fatalf("header %q", hdr)
 	}
-	if got := column(g, 1); !reflect.DeepEqual(got, []any{"Bob", "Carol", "alice", "dave"}) {
+	if got := column(g, 1); !reflect.DeepEqual(got, []any{"alice", "Bob", "Carol", "dave"}) {
 		t.Fatalf("asc = %v", got)
 	}
 	if st := g.Status(); !strings.Contains(st, "sort: name ▲") || !strings.Contains(st, "sorted within 4 loaded rows") {
@@ -96,7 +96,7 @@ func TestSortCycleAndHeaderMarkers(t *testing.T) {
 	if hdr := line(s, 0); !strings.Contains(hdr, "name ▼1") {
 		t.Fatalf("header %q", hdr)
 	}
-	if got := column(g, 1); !reflect.DeepEqual(got, []any{"dave", "alice", "Carol", "Bob"}) {
+	if got := column(g, 1); !reflect.DeepEqual(got, []any{"dave", "Carol", "Bob", "alice"}) {
 		t.Fatalf("desc = %v", got)
 	}
 	g.Action("sort")
@@ -165,7 +165,8 @@ func TestLocalSortTypeAwareNullsFirst(t *testing.T) {
 	g.Action("sort")
 	key(g, tcell.KeyRight)
 	g.Action("sort")
-	if got := column(g, 1); !reflect.DeepEqual(got, []any{nil, "B", "a", "aa", "b"}) {
+	// Text sorts the way people read it, not by byte: case only breaks ties.
+	if got := column(g, 1); !reflect.DeepEqual(got, []any{nil, "a", "aa", "b", "B"}) {
 		t.Fatalf("string asc = %v", got)
 	}
 	// CurrentRecord maps through the view to Result().Rows().
@@ -175,6 +176,23 @@ func TestLocalSortTypeAwareNullsFirst(t *testing.T) {
 	}
 	if r, _ := g.CurrentRow(); r[1] != nil {
 		t.Fatalf("CurrentRow = %v", r)
+	}
+}
+
+// Upper and lower case and umlauts sort together (owner request
+// 2026-12-04), = filters stay exact.
+func TestLocalSortHumanOrder(t *testing.T) {
+	cols := []exec.ColumnInfo{{Name: "s"}}
+	rows := []exec.Row{{"Zebra"}, {"apfel"}, {"Birne"}, {"Äpfel"}, {"citrus"}, {"Apfel"}, {"äpfel"}}
+	g := New(exec.NewResult("t", cols, rows), Options{})
+	g.Action("sort")
+	want := []any{"apfel", "Apfel", "äpfel", "Äpfel", "Birne", "citrus", "Zebra"}
+	if got := column(g, 0); !reflect.DeepEqual(got, want) {
+		t.Fatalf("asc = %v, want %v", got, want)
+	}
+	if !matchFilter("Apfel", ColumnFilter{Op: OpEquals, Value: "Apfel"}, cols[0]) ||
+		matchFilter("apfel", ColumnFilter{Op: OpEquals, Value: "Apfel"}, cols[0]) {
+		t.Fatal("= filter is not exact")
 	}
 }
 
@@ -590,7 +608,8 @@ func TestPivotRendering(t *testing.T) {
 	if l := line(s, 2); !strings.HasPrefix(l, "name ▲1") || !strings.Contains(l, "Bob") {
 		t.Fatalf("pivot sort: %q", l)
 	}
-	if r, c := g.CurrentCell(); c != 1 || r != 0 {
+	// The cursor stays on the first record of the view: alice (record 1) sorts first.
+	if r, c := g.CurrentCell(); c != 1 || r != 1 {
 		t.Fatalf("cursor after sort %d,%d", r, c)
 	}
 	// Enter reports the record and attribute.
@@ -599,7 +618,7 @@ func TestPivotRendering(t *testing.T) {
 	g.opts.OnSelect = func(r, c int, v any) { gr, gc, gv = r, c, v }
 	key(g, tcell.KeyRight)
 	key(g, tcell.KeyEnter)
-	if gr != 2 || gc != 1 || gv != "Carol" {
+	if gr != 0 || gc != 1 || gv != "Bob" { // Right from alice: Bob, record 0
 		t.Fatalf("OnSelect(%d,%d,%v)", gr, gc, gv)
 	}
 }

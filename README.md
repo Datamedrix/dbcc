@@ -341,7 +341,7 @@ Editing keys (as shown by F1 in the editor):
 
 Killed, copied and cut text goes into an internal buffer and also, through OSC 52, to the terminal's clipboard. `Tab` does not indent; it moves the focus.
 
-Many terminals handle `Ctrl+Shift+C`/`Ctrl+Shift+V` themselves (copying the terminal selection, pasting through bracketed paste). When the keys reach dbcc they act on the editor. Legacy terminals send `Ctrl+Shift+X` as `Ctrl+X`, which cuts as well. **`Ctrl+C` never quits dbcc**: in the editor it copies; elsewhere the status line says "Ctrl+C does not quit dbcc — F10 quits".
+Many terminals handle `Ctrl+Shift+C`/`Ctrl+Shift+V` themselves (copying the terminal selection, pasting through bracketed paste). When the keys reach dbcc they act on the editor. All editor tabs share one copy buffer: copy or cut in one tab, paste in another. Legacy terminals send `Ctrl+Shift+X` as `Ctrl+X`, which cuts as well. **`Ctrl+C` never quits dbcc**: in the editor it copies; elsewhere the status line says "Ctrl+C does not quit dbcc — F10 quits".
 
 ### Editor tabs
 
@@ -362,6 +362,21 @@ There are three kinds of tabs:
 - **Scratch tabs** for your own SQL (below).
 - **Object tabs**, opened by `edit` (tree `Enter`/`F4`, or the command line): one per object, titled with the object name. Opening an object that already has a tab focuses it.
 - **File tabs** for a text file from disk, opened with `Alt+L` or `edit file:<path>` (below).
+
+### Execution context per tab
+
+Every editor tab runs its SQL in a **database session of its own** – its own connection to the server. The current database (`USE`), session variables (`SET @x = …`), session settings, temporary tables and transactions are separate per tab. A `USE shop` at the start of a script applies to every later run in that tab and in no other.
+
+- The session opens on the **first run** in the tab, on the profile and database of the current path; an object tab takes its object's connection and database. No password is asked again; an SSH tunnel is shared. The message log says `… : own session on /prod/shop`.
+- A scratch saved under a connection opens its session on that connection.
+- After that the tab stays there: `cd` and the tree no longer move it, only `USE` in the tab does – also a `USE` inside a script or an SQL Server batch.
+- Highlighting and statement splitting follow the tab's database (e.g. `GO` for SQL Server), not the current path.
+- Results belong to the session of the tab that produced them: `F5`, paging, sorting and filtering run there. Once the tab is closed dbcc says so instead of falling back to another connection.
+- With the editor focused the status line shows the tab's session (`tab /prod/shop`) and its transaction state. Completion uses the tab's database.
+- Closing the tab closes its session. A statement still running there finishes first; an open transaction is asked about (commit, roll back, stay), naming the tab. The same on quit. Disconnecting a connection in the connection manager first asks about all its open transactions, then closes its tabs' sessions; they open a new one on their next run.
+- `F8` cancels the statement running in the tab's session.
+- Commands on the command line (`head`, `ll`, `cat` …) still run on the session of the current path.
+- Tabs run one after another, not at the same time: a long run in one tab blocks the others until it finishes or `F8` cancels it.
 
 ### File tabs
 
@@ -498,8 +513,8 @@ A lazily loaded result holds the main session. Any new statement first closes th
 
 The header shows direction and rank: `name ▲1`, `city ▼2`.
 
-- **table-origin:** the grid runs `SELECT * FROM obj [WHERE …] ORDER BY …` and restarts at page 1.
-- **free:** the loaded rows of the current page are sorted locally, type-aware, NULLs first; hint `sorted within N loaded rows`. A sort over the whole result needs `ORDER BY` in the statement.
+- **table-origin:** the grid runs `SELECT * FROM obj [WHERE …] ORDER BY …` and restarts at page 1. The order is then the column's collation on the server: MySQL/MariaDB with a `…_ci` collation ignore case, PostgreSQL with collation `C` or SQL Server with `…_CS` do not.
+- **free:** the loaded rows of the current page are sorted locally, type-aware, NULLs first; text sorts the way people read it – upper and lower case and accents sort together (`apfel, Apfel, Äpfel, Birne`); hint `sorted within N loaded rows`. A sort over the whole result needs `ORDER BY` in the statement.
 
 ### Filtering
 

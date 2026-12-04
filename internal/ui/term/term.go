@@ -288,7 +288,7 @@ func (p *Pane) waitLoop(emu *cvt.Emulator, ptmx *os.File, cmd *exec.Cmd, readDon
 	// only when the job writes or ends (creack/pty leaves it in blocking
 	// mode, so Close does not interrupt the Read). Bounded and invisible;
 	// accepted (architect review 2026-12-04).
-	emu.Close() // ends drainEmulator, the queue and writePTY
+	emu.Close()    // ends drainEmulator, the queue and writePTY
 	p.emuMu.Lock() // not during resize's Setsize, which uses the descriptor
 	ptmx.Close()
 	p.emuMu.Unlock()

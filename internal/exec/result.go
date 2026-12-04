@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dbcc/internal/meta"
+	"dbcc/internal/session"
 )
 
 // Binary is a binary cell value, rendered as <BLOB n bytes>.
@@ -73,17 +74,21 @@ func (o *FileOrigin) RowLimit() int {
 // open-cursor rule) are loaded by re-running the statement from the start
 // and skipping the rows before the page — only for read statements.
 type Result struct {
-	mu       sync.Mutex
-	Title    string
-	SQL      string
-	Args     []any // arguments of SQL (re-runs and requeries)
-	Line     int
-	Columns  []ColumnInfo
-	rows     []Row
-	cursor   *Cursor
-	Partial  bool // cursor was closed before the end (open-cursor rule)
-	Capped   bool // stopped at max_rows / max_rows_buffered
-	Origin   *Origin
+	mu      sync.Mutex
+	Title   string
+	SQL     string
+	Args    []any // arguments of SQL (re-runs and requeries)
+	Line    int
+	Columns []ColumnInfo
+	rows    []Row
+	cursor  *Cursor
+	Partial bool // cursor was closed before the end (open-cursor rule)
+	Capped  bool // stopped at max_rows / max_rows_buffered
+	Origin  *Origin
+	// Session is the session that produced the result (nil for file and
+	// constructed results). Re-runs and requeries go there (A32: an editor
+	// tab's result belongs to the tab's session, not the current path's).
+	Session  *session.Session
 	Duration time.Duration
 	MaxRows  int
 	// PageSize is the number of rows per page; 0 means no paging (the

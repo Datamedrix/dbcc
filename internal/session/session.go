@@ -37,6 +37,7 @@ type Session struct {
 	stmtCancel context.CancelFunc
 	done       chan struct{} // closed by Close (see Done)
 	tunnel     io.Closer     // SSH tunnel (A27), closed after the connections
+	fork       bool          // an editor tab's session (Fork, A32)
 }
 
 // Done returns a channel that is closed when the session is closed.
@@ -269,6 +270,51 @@ func (s *Session) ReleaseCursor(c io.Closer) {
 	if s.cursor == c {
 		s.cursor = nil
 	}
+}
+
+// Fork opens a second session of the same profile with connections of its
+// own: the execution context of an editor tab (A32). It reuses the
+// resolved credentials and the SSH tunnel of s, so nothing is asked again;
+// closing the fork leaves the tunnel open (s owns it, close forks first).
+// database "" means the database of s; schema "" the server's default.
+func (s *Session) Fork(ctx context.Context, database, schema string) (*Session, error) {
+	if database == "" {
+		database = s.Database()
+	}
+	s.mu.Lock()
+	n := &Session{Profile: s.Profile, Dialect: s.Dialect, cred: s.cred, fork: true}
+	s.mu.Unlock()
+	if err := n.connect(ctx, database); err != nil {
+		return nil, err
+	}
+	if schema != "" && n.Dialect.HasSchemas() && schema != n.Schema() {
+		if err := n.ChangeSchema(ctx, schema); err != nil {
+			n.Close()
+			return nil, err
+		}
+	}
+	return n, nil
+}
+
+// IsFork reports a session opened by Fork (an editor tab's).
+func (s *Session) IsFork() bool { return s.fork }
+
+// Closed reports whether Close was called.
+func (s *Session) Closed() bool {
+	select {
+	case <-s.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// SetDatabase records that the main connection now uses db: a USE run as
+// SQL changed it on the server (the runner tells).
+func (s *Session) SetDatabase(db string) {
+	s.mu.Lock()
+	s.database = db
+	s.mu.Unlock()
 }
 
 // ChangeDatabase issues USE or reconnects, as the dialect requires.

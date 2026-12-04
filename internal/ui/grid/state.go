@@ -6,6 +6,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 
 	"dbcc/internal/exec"
 )
@@ -243,9 +247,32 @@ type sortVal struct {
 	isNum bool
 	num   float64
 	s     string
+	key   []byte // collation key of s (text values)
 	b     []byte
 	isBin bool
 }
+
+// Text sorts the way people read it (owner request 2026-12-04): the
+// Unicode collation algorithm, so case and accents only break ties —
+// "apfel", "Apfel", "Äpfel", "Birne" instead of "Apfel", "Birne", "apfel"
+// (byte order). A collator is not safe for concurrent use.
+var (
+	collMu  sync.Mutex
+	coll    = collate.New(language.Und)
+	collBuf collate.Buffer
+)
+
+func textKey(s string) []byte {
+	collMu.Lock()
+	defer collMu.Unlock()
+	k := coll.KeyFromString(&collBuf, s)
+	out := make([]byte, len(k))
+	copy(out, k)
+	collBuf.Reset()
+	return out
+}
+
+func textVal(s string) sortVal { return sortVal{s: s, key: textKey(s)} }
 
 // makeSortVal is the sort key of a cell of column col: in a numeric column
 // the text's numeric value in the column's format (exec.ParseNumber, a
@@ -262,9 +289,9 @@ func makeSortVal(c any, col exec.ColumnInfo) sortVal {
 				return sortVal{isNum: true, num: f}
 			}
 		}
-		return sortVal{s: x}
+		return textVal(x)
 	default:
-		return sortVal{s: fmt.Sprint(x)}
+		return textVal(fmt.Sprint(x))
 	}
 }
 
@@ -286,7 +313,10 @@ func compareVals(a, b sortVal) int {
 	case a.isBin || b.isBin:
 		return bytes.Compare(a.bytes(), b.bytes())
 	}
-	return strings.Compare(a.s, b.s)
+	if c := bytes.Compare(a.key, b.key); c != 0 {
+		return c
+	}
+	return strings.Compare(a.s, b.s) // equal for the collation: exact order, so = stays exact
 }
 
 func (v sortVal) bytes() []byte {

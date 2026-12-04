@@ -178,6 +178,7 @@ func (r *Runner) RunStatement(ctx context.Context, st sqltext.Statement, last bo
 		if n, err := res.RowsAffected(); err == nil {
 			msg.Affected = n
 		}
+		r.noteUse(st.Text)
 		r.afterWrite(ctx, &msg, implicit)
 		r.emit(msg)
 		return nil
@@ -188,6 +189,7 @@ func (r *Runner) RunStatement(ctx context.Context, st sqltext.Statement, last bo
 		msg.Duration = time.Since(start)
 		return failed(err)
 	}
+	r.noteUse(st.Text) // a batch may switch the database before its rows
 	// Statements that may return several result sets are buffered set by
 	// set (one tab each); only a single-result last statement stays lazy.
 	lazy := last && !d.MultiResult(st.Text)
@@ -202,7 +204,7 @@ func (r *Runner) RunStatement(ctx context.Context, st sqltext.Statement, last bo
 		if len(cols) > 0 {
 			set++
 			title := Shorten(st.Text, 30)
-			res := &Result{Title: title, SQL: st.Text, Line: st.Line, Columns: cols, MaxRows: r.MaxRows}
+			res := &Result{Title: title, SQL: st.Text, Line: st.Line, Columns: cols, MaxRows: r.MaxRows, Session: r.Sess}
 			cur := &Cursor{rows: rows, cols: cols}
 			res.cursor = cur
 			if lazy {
@@ -305,6 +307,20 @@ func (c *Cursor) fetchKeepOpen(n int) ([]Row, error) {
 // beganInfo is the message-log note of a statement that the runner
 // preceded by the dialect's BEGIN (manual transactions, spec 12).
 const beganInfo = "BEGIN sent first (manual transaction)"
+
+// noteUse records a USE run as SQL (alone or in an MSSQL batch, A32): the
+// session's database follows the server. It reads the statement text, so
+// it costs no query and never disturbs an open cursor.
+func (r *Runner) noteUse(stmt string) {
+	d := r.Sess.Dialect
+	has, batch := UsesUSE(d.Name())
+	if !has {
+		return // PostgreSQL: no USE ("use" may be a column name)
+	}
+	if db, ok := LastUse(d.Tokenizer(), stmt, batch); ok {
+		r.Sess.SetDatabase(db)
+	}
+}
 
 func (r *Runner) manual() bool { return !r.Sess.Profile.IsAutocommit() }
 
@@ -473,7 +489,7 @@ func (r *Runner) query(ctx context.Context, q string, args ...any) (*Result, err
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Title: Shorten(q, 30), SQL: q, Columns: cols}
+	res := &Result{Title: Shorten(q, 30), SQL: q, Columns: cols, Session: r.Sess}
 	cur := &Cursor{rows: rows, cols: cols}
 	for !cur.exhausted.Load() {
 		rs, err := cur.fetchKeepOpen(r.FetchSize)
@@ -524,6 +540,7 @@ func (r *Runner) Exec(ctx context.Context, q string, args ...any) (int64, error)
 	}
 	n, _ := res.RowsAffected()
 	msg.Affected = n
+	r.noteUse(q)
 	r.afterWrite(ctx, &msg, r.Sess.Dialect.ImplicitCommit(q))
 	r.emit(msg)
 	return n, nil
@@ -573,7 +590,7 @@ func (r *Runner) Grid(ctx context.Context, q string, origin *Origin, args ...any
 	if origin != nil && origin.Object.Object != "" {
 		title = origin.Object.Object
 	}
-	res := &Result{Title: title, SQL: q, Columns: cols, MaxRows: r.MaxRows, Origin: origin}
+	res := &Result{Title: title, SQL: q, Columns: cols, MaxRows: r.MaxRows, Origin: origin, Session: r.Sess}
 	r.pageable(res, q, args)
 	cur := &Cursor{rows: rows, cols: cols}
 	res.cursor = cur

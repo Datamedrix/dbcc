@@ -121,7 +121,7 @@ func TestM5Cat(t *testing.T) {
 				{"cat -t function p_count", ExitSQL, "no such object"},
 				{"cat -t nosuchkind items", ExitSQL, "unknown object kind"},
 				{"cat -x items", ExitUsage, "unknown flag -x"},
-				{"cat", ExitUsage, "usage: cat [-t kind] <object>"},
+				{"cat", ExitUsage, "usage: cat [-t kind] <object|file:path>"},
 			} {
 				if _, stderr, code := run(t, cfg, Options{Command: c.cmd}, ""); code != c.code || !strings.Contains(stderr, c.want) {
 					t.Errorf("%s: exit %d %q, want %d %q", c.cmd, code, stderr, c.code, c.want)
@@ -498,6 +498,9 @@ func TestM5Help(t *testing.T) {
 			out := must(t, cfg, Options{Command: "help", Format: "csv"})
 			names, _ := command.DefaultScripts()
 			for _, n := range names {
+				if isPluginScript(n) {
+					continue // export/import formats, not commands (A28, A29)
+				}
 				if !strings.Contains(out, "\n"+strings.TrimSuffix(n, ".lua")+",") {
 					t.Errorf("help lacks %s:\n%s", n, out)
 				}
@@ -530,6 +533,8 @@ func TestEveryDefaultCommandIsTested(t *testing.T) {
 		"cp": "TestM5CpMv", "mv": "TestM5CpMv", "du": "TestM5DuGrepPs", "grep": "TestM5DuGrepPs",
 		"ps": "TestM5DuGrepPs", "kill": "TestM5Kill", "export": "TestM5Export", "history": "TestM5History",
 		"help": "TestM5Help", "tail": "TestTailAllServers", "reload": "TestReloadHeadlessAllServers",
+		"open": "TestM5OpenSource", "source": "TestM5OpenSource", "importer_csv": "TestM5OpenSource",
+		"exporter_csv": "TestM5Export", "exporter_json": "TestM5Export",
 	}
 	names, err := command.DefaultScripts()
 	if err != nil {
@@ -540,4 +545,72 @@ func TestEveryDefaultCommandIsTested(t *testing.T) {
 			t.Errorf("default command %s has no headless integration test", n)
 		}
 	}
+}
+
+// isPluginScript reports export and import format scripts (A28, A29):
+// embedded scripts that register formats, not commands.
+func isPluginScript(name string) bool {
+	return strings.HasPrefix(name, "exporter_") || strings.HasPrefix(name, "importer_")
+}
+
+// TestM5OpenSource: open shows a CSV file headless (importer_csv), source
+// runs a SQL file streamed and stops at the first error (A29, A30).
+func TestM5OpenSource(t *testing.T) {
+	for _, s := range servers(t) {
+		t.Run(s.name, func(t *testing.T) {
+			cfg := m5Setup(t, s)
+			var out, errb bytes.Buffer
+			env := &Env{Opts: &Options{Profile: "it", Format: "csv"}, Config: cfg, Stdout: &out, Stderr: &errb}
+			h := newHeadless(env)
+			defer h.ws.CloseAll()
+			ctx := context.Background()
+			if _, err := h.ws.Chdir(ctx, "/it/"+m5DB); err != nil {
+				t.Fatal(err)
+			}
+			reg, err := h.registry()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reg.Runtime().Close()
+			do := func(line string) (string, error) {
+				out.Reset()
+				err := reg.Dispatch(ctx, line)
+				return out.String(), err
+			}
+			openSourceChecks(t, do)
+		})
+	}
+}
+
+// openSourceChecks is shared by the MySQL and the PostgreSQL/MSSQL tests.
+func openSourceChecks(t *testing.T, do func(string) (string, error)) {
+	t.Helper()
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "people.csv")
+	os.WriteFile(csvPath, []byte("id,name\n1,Müller\n2,Bob\n"), 0o600)
+	got, err := do("open " + csvPath)
+	if err != nil || !strings.Contains(got, "Müller") || !strings.Contains(got, "Bob") {
+		t.Fatalf("open: %v\n%s", err, got)
+	}
+	if _, err := do("DROP TABLE IF EXISTS src_t"); err != nil {
+		t.Fatal(err)
+	}
+	ok := filepath.Join(dir, "ok.sql")
+	os.WriteFile(ok, []byte("CREATE TABLE src_t (id INT PRIMARY KEY, label VARCHAR(20));\n"+
+		"INSERT INTO src_t VALUES (1, 'a');\nINSERT INTO src_t VALUES (2, 'b'), (3, 'c');\n"), 0o600)
+	if _, err := do("source " + ok); err != nil {
+		t.Fatalf("source: %v", err)
+	}
+	if got, _ := do("SELECT COUNT(*) AS n FROM src_t"); !strings.Contains(got, "\n3") {
+		t.Fatalf("after source: %q", got)
+	}
+	bad := filepath.Join(dir, "bad.sql")
+	os.WriteFile(bad, []byte("INSERT INTO src_t VALUES (4, 'd');\nINSERT INTO no_such_table VALUES (1);\nINSERT INTO src_t VALUES (5, 'e');\n"), 0o600)
+	if _, err := do("source " + bad); err == nil {
+		t.Fatal("source of a failing file: no error")
+	}
+	if got, _ := do("SELECT COUNT(*) AS n FROM src_t"); !strings.Contains(got, "\n4") {
+		t.Fatalf("source did not stop at the first error: %q", got)
+	}
+	do("DROP TABLE IF EXISTS src_t")
 }

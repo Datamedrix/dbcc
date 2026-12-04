@@ -124,8 +124,13 @@ func (a *App) showProfiles() {
 		case ev.Key() == tcell.KeyRune && r == 'd' && isProfile:
 			a.confirmUI("Delete the connection "+name+" and its stored password?", func() {
 				if s := a.ws.Sessions()[name]; s != nil {
-					a.ws.Close(name)
-					a.tree.Refresh()
+					// On the worker: closing waits for a statement still
+					// running there, the UI must not (F8 stays usable).
+					a.do(func() {
+						a.closeTabSessionsOf(name)
+						a.ws.Close(name)
+						a.ui(a.tree.Refresh)
+					})
 				}
 				if err := config.DeleteProfile(a.cfg, a.configPath(), name); err != nil {
 					a.lastErr = err.Error()
@@ -190,11 +195,12 @@ func (a *App) disconnect(name string, done func()) {
 		if s == nil {
 			return
 		}
-		if s.TxnOpen() {
-			if err := a.txnDecision(s, ""); err != nil {
-				return
-			}
+		// Every open transaction of the profile (its tabs' sessions and its
+		// own) is asked about before anything closes.
+		if err := a.askTxnsOf(name, "disconnect "+name); err != nil {
+			return
 		}
+		a.closeTabSessionsOf(name)
 		if err := a.ws.Close(name); err != nil {
 			a.message(exec.Message{Err: err})
 		}

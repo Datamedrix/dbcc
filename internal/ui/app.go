@@ -86,6 +86,10 @@ type App struct {
 
 	mu         sync.Mutex
 	runners    map[*session.Session]*exec.Runner
+	tabSess    map[*editor.Tab]*session.Session // execution context per editor tab (A32)
+	running    *session.Session                 // session of the editor run in progress (F8)
+	closedTabs map[*editor.Tab]bool             // closed editor tabs: a queued run opens no session
+	closing    map[*session.Session]bool        // tab sessions whose close job is pending
 	lastDur    time.Duration
 	progress   string // status-line progress of a source run (under mu)
 	lastPath   meta.Path
@@ -136,6 +140,9 @@ func New(opts Options) (*App, error) {
 		splashDone: make(chan struct{}),
 		quit:       make(chan struct{}),
 		runners:    map[*session.Session]*exec.Runner{},
+		tabSess:    map[*editor.Tab]*session.Session{},
+		closedTabs: map[*editor.Tab]bool{},
+		closing:    map[*session.Session]bool{},
 	}
 	a.files = script.NewFiles(cfg.Settings.PageSize, cfg.Settings.FetchSize, true)
 	a.ws = session.NewWorkspace(cfg, a.promptPassword)
@@ -255,6 +262,15 @@ func (a *App) shutdown() {
 	}
 	if a.editors != nil {
 		_ = a.editors.SaveSession() // requestQuit already asked if saving failed
+	}
+	a.mu.Lock()
+	var pending []*session.Session
+	for s := range a.closing {
+		pending = append(pending, s)
+	}
+	a.mu.Unlock()
+	for _, s := range append(pending, a.allTabSessionList()...) {
+		s.Close() // before the profiles' sessions: they share their SSH tunnels (Close is idempotent)
 	}
 	a.ws.CloseAll()
 }
@@ -382,8 +398,17 @@ func (a *App) beforeDraw() {
 func (a *App) updateStatus() {
 	info := StatusInfo{Busy: a.busy.Load() > 0, Message: a.lastErr, IsError: a.lastErr != ""}
 	info.Terminal = a.term != nil && a.term.HasFocus()
-	if s := a.ws.Current(); s != nil {
+	s := a.ws.Current()
+	if a.editors.HasFocus() {
+		if ts := a.tabSessionOf(a.editors.Current()); ts != nil {
+			s = ts // the editor tab's own session (A32)
+		}
+	}
+	if s != nil {
 		info.Profile = s.Profile.Name
+		if s != a.ws.Current() {
+			info.Profile = "tab " + s.Path().String()
+		}
 		info.ReadOnly = s.Profile.ReadOnly
 		info.Manual = !s.Profile.IsAutocommit()
 		info.TxnOpen = s.TxnOpen()
@@ -562,7 +587,7 @@ func (a *App) handle(pane, action string) bool {
 		if a.busy.Load() > 0 && a.reg != nil {
 			a.reg.Runtime().Interrupt()
 		}
-		if s := a.ws.Current(); s != nil && a.busy.Load() > 0 {
+		if s := a.runningSession(); s != nil && a.busy.Load() > 0 {
 			go func() {
 				if err := s.Cancel(context.Background()); err != nil {
 					a.tv.QueueUpdateDraw(func() { a.log.Add(exec.Message{Err: fmt.Errorf("cancel: %w", err)}) })
@@ -769,19 +794,29 @@ func (a *App) editorAction(action string) bool {
 		if tab == nil {
 			return true
 		}
-		i := a.editors.CurrentIndex()
 		if tab.Kind == editor.KindScratch {
-			// A scratch is saved before it closes; if saving fails it stays.
-			if err := a.editors.CloseScratch(i); err != nil {
-				a.modalButtons("confirm", "The scratch cannot be closed because it could not be saved:\n\n"+err.Error(), []string{"OK"}, func(int) {})
+			a.closeEditorTab(tab, func() bool {
+				// A scratch is saved before it closes; if saving fails it
+				// stays, and keeps its session.
+				if err := a.editors.CloseScratch(a.editors.Index(tab)); err != nil {
+					a.modalButtons("confirm", "The scratch cannot be closed because it could not be saved:\n\n"+err.Error(), []string{"OK"}, func(int) {})
+					return false
+				}
+				a.ensureScratch()
 				return true
-			}
-			a.ensureScratch()
+			})
 			return true
 		}
 		closeIt := func() {
-			a.editors.Close(i)
-			a.ensureScratch()
+			a.closeEditorTab(tab, func() bool {
+				i := a.editors.Index(tab)
+				if i < 0 {
+					return false
+				}
+				a.editors.Close(i)
+				a.ensureScratch()
+				return true
+			})
 		}
 		if tab.Dirty() {
 			a.confirmUI("Close "+tab.Title+" and discard its changes?", closeIt)
@@ -839,15 +874,26 @@ func (a *App) confirmObjectReplace(s *session.Session, tab *editor.Tab) error {
 // error line on failure.
 func (a *App) runSQL(tab *editor.Tab, f func(r *exec.Runner) error) {
 	a.do(func() {
-		s := a.ws.Current()
-		if s == nil {
-			a.message(exec.Message{Err: errors.New("no connection: F2 opens the connections")})
+		s, err := a.tabSession(tab) // the tab's own session (A32)
+		if errors.Is(err, errTabClosed) {
+			return // queued before its tab was closed
+		}
+		if err != nil {
+			a.message(exec.Message{Err: err})
 			return
 		}
 		a.clearError()
 		r := a.runner(s)
 		start := time.Now()
-		err := f(r)
+		a.mu.Lock()
+		a.running = s
+		a.mu.Unlock()
+		defer func() {
+			a.mu.Lock()
+			a.running = nil
+			a.mu.Unlock()
+		}()
+		err = f(r)
 		a.mu.Lock()
 		a.lastDur = time.Since(start)
 		a.mu.Unlock()
@@ -931,6 +977,11 @@ func (a *App) gridAction(action string) bool {
 		if res := tab.Grid.Result(); res != nil {
 			sql, args, origin, s := res.SQL, res.Args, res.Origin, a.sessionOf(res)
 			if s == nil {
+				if res.Session != nil && res.Session.IsFork() {
+					a.lastErr = "the session that produced this result is closed (its editor tab was closed or its connection disconnected)"
+				} else if res.Session != nil {
+					a.lastErr = "the connection of this result is closed: cd to it to reconnect"
+				}
 				return true
 			}
 			g := tab.Grid
@@ -1114,7 +1165,7 @@ func (a *App) requestQuit() {
 		// Spec 12: quitting with an open transaction asks: commit, roll
 		// back, or stay.
 		a.do(func() {
-			for _, s := range a.ws.Sessions() {
+			for _, s := range a.allSessions() {
 				if s.TxnOpen() {
 					if err := a.txnDecision(s, ""); err != nil {
 						return
@@ -1142,7 +1193,7 @@ func (a *App) requestQuit() {
 
 func (a *App) openTxns() int {
 	n := 0
-	for _, s := range a.ws.Sessions() {
+	for _, s := range a.allSessions() {
 		if s.TxnOpen() {
 			n++
 		}
@@ -1161,9 +1212,16 @@ func (a *App) txnDecision(s *session.Session, target string) error {
 	if target != "" {
 		what = "change to database " + target
 	}
+	return a.txnAsk(s, what)
+}
+
+// txnAsk asks to commit or roll back the open transaction of s before
+// what; Stay returns errStay (worker goroutine).
+func (a *App) txnAsk(s *session.Session, what string) error {
 	ch := make(chan int, 1)
+	label := a.sessionLabel(s)
 	a.tv.QueueUpdateDraw(func() {
-		a.modalButtons("txn", fmt.Sprintf("A transaction is open on %s.\nCommit or roll back before you %s?", s.Profile.Name, what),
+		a.modalButtons("txn", fmt.Sprintf("A transaction is open on %s.\nCommit or roll back before you %s?", label, what),
 			[]string{"Commit", "Roll back", "Stay"}, func(i int) { ch <- i })
 	})
 	var choice int

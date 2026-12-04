@@ -387,20 +387,23 @@ func (e *Editor) deleteForward() {
 // ---- kill ring ----
 
 func (e *Editor) pushKill(text string, appendTo, forward bool) {
-	if appendTo && e.lastCmd == cmdKill && len(e.kills) > 0 {
-		i := len(e.kills) - 1
+	// Consecutive kills of this editor accumulate; a kill in another tab
+	// (shared ring) starts a new entry.
+	if appendTo && e.lastCmd == cmdKill && e.ring.last == e && len(e.ring.items) > 0 {
+		i := len(e.ring.items) - 1
 		if forward {
-			e.kills[i] += text
+			e.ring.items[i] += text
 		} else {
-			e.kills[i] = text + e.kills[i]
+			e.ring.items[i] = text + e.ring.items[i]
 		}
-		text = e.kills[i]
+		text = e.ring.items[i]
 	} else {
-		e.kills = append(e.kills, text)
-		if len(e.kills) > maxKills {
-			e.kills = e.kills[len(e.kills)-maxKills:]
+		e.ring.items = append(e.ring.items, text)
+		if len(e.ring.items) > maxKills {
+			e.ring.items = e.ring.items[len(e.ring.items)-maxKills:]
 		}
 	}
+	e.ring.last = e
 	if e.OnCopy != nil {
 		e.OnCopy(text)
 	}
@@ -445,33 +448,33 @@ func (e *Editor) killWordBackward() {
 }
 
 func (e *Editor) yank() {
-	if len(e.kills) == 0 {
+	if len(e.ring.items) == 0 {
 		return
 	}
-	e.yankIdx = len(e.kills) - 1
+	e.yankIdx = len(e.ring.items) - 1
 	e.beginEdit(editOther)
 	if a, _, ok := e.selRange(); ok {
 		e.yankFrom = e.offsetOf(a)
 	} else {
 		e.yankFrom = e.offsetOf(e.cur)
 	}
-	e.insertAtCursor(e.kills[e.yankIdx])
+	e.insertAtCursor(e.ring.items[e.yankIdx])
 	e.yankTo = e.offsetOf(e.cur)
 	e.endEdit()
 	e.thisCmd = cmdYank
 }
 
 func (e *Editor) yankPop() {
-	if e.lastCmd != cmdYank || len(e.kills) < 2 {
+	if e.lastCmd != cmdYank || len(e.ring.items) < 2 {
 		if e.lastCmd == cmdYank {
 			e.thisCmd = cmdYank
 		}
 		return
 	}
-	e.yankIdx = (e.yankIdx - 1 + len(e.kills)) % len(e.kills)
+	e.yankIdx = (e.yankIdx - 1 + len(e.ring.items)) % len(e.ring.items)
 	e.beginEdit(editYankPop)
 	e.selecting = false
-	e.cur = e.replace(e.posOf(e.yankFrom), e.posOf(e.yankTo), e.kills[e.yankIdx])
+	e.cur = e.replace(e.posOf(e.yankFrom), e.posOf(e.yankTo), e.ring.items[e.yankIdx])
 	e.yankTo = e.offsetOf(e.cur)
 	e.endEdit()
 	e.thisCmd = cmdYank
@@ -504,7 +507,7 @@ func (e *Editor) Cut() bool {
 // PasteLast inserts the last copied or killed text (Ctrl+Shift+V when the
 // terminal does not paste itself).
 func (e *Editor) PasteLast() bool {
-	if len(e.kills) == 0 {
+	if len(e.ring.items) == 0 {
 		return false
 	}
 	e.yank()

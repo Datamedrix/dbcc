@@ -36,7 +36,8 @@
 //	               Alt+I insert indentation (TabWidth spaces); Tab does the same only
 //	               when TabInserts is true.
 //
-// The kill ring is internal; OnCopy is called with every text that enters
+// The kill ring is shared by all editors of one Tabs (copy in one tab,
+// paste in another; owner request 2026-12-04); OnCopy is called with every text that enters
 // it so the layout can forward it to the system clipboard (OSC 52).
 package editor
 
@@ -119,7 +120,7 @@ type Editor struct {
 	tabsHook    func()
 	drawFocused bool
 
-	kills    []string
+	ring     *KillRing // copy/kill buffer; shared by the editors of one Tabs
 	lastCmd  cmdKind
 	thisCmd  cmdKind
 	yankFrom int // byte offsets of the last yank
@@ -150,6 +151,7 @@ func New() *Editor {
 		TabWidth: 4,
 		lines:    []string{""},
 		wantX:    -1,
+		ring:     &KillRing{},
 		styles:   DefaultStyles(256),
 		hlVer:    -1,
 		stmtVer:  -1,
@@ -341,12 +343,26 @@ func (e *Editor) InsertText(text string) {
 	e.endEdit()
 }
 
+// KillRing is the copy/kill buffer. The editors of one Tabs share one, so
+// text copied in one tab can be pasted in another.
+type KillRing struct {
+	items []string
+	last  *Editor // the editor that wrote the last entry
+}
+
+// UseKillRing makes the editor copy to and paste from r.
+func (e *Editor) UseKillRing(r *KillRing) {
+	if r != nil {
+		e.ring = r
+	}
+}
+
 // LastKill returns the most recent kill-ring entry.
 func (e *Editor) LastKill() string {
-	if len(e.kills) == 0 {
+	if len(e.ring.items) == 0 {
 		return ""
 	}
-	return e.kills[len(e.kills)-1]
+	return e.ring.items[len(e.ring.items)-1]
 }
 
 // ---- undo ----
