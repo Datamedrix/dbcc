@@ -282,7 +282,7 @@ func (a *App) gridFormAction(action string, tab *ResultTab) bool {
 	default:
 		return true
 	}
-	rerun := func() { tab.Grid.Action("rerun") }
+	rerun := func() { a.rerunResult(tab) }
 	if res.Origin != nil {
 		a.openForm(res.Origin.Object, mode, res, row, rerun)
 		return true

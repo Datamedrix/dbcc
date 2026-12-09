@@ -191,6 +191,7 @@ func (g *Grid) applyLocal() {
 
 func (g *Grid) requery(b *QueryBuilder, st State) {
 	if !g.reqBusy.CompareAndSwap(false, true) {
+		g.keep = nil
 		g.fail(ErrBusy)
 		return
 	}
@@ -210,12 +211,14 @@ func (g *Grid) finishRequery(gen int, st State, origin *exec.Origin, res *exec.R
 	g.reqBusy.Store(false)
 	g.hint = ""
 	if gen != g.gen {
+		g.keep = nil
 		return // the grid shows another result meanwhile
 	}
 	if err == nil && res == nil {
 		err = errors.New("re-query returned no result")
 	}
 	if err != nil {
+		g.keep = nil
 		g.fail(err)
 		g.changed()
 		return

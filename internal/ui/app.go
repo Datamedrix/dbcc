@@ -912,6 +912,85 @@ func (a *App) runSQL(tab *editor.Tab, f func(r *exec.Runner) error) {
 
 // ---------------------------------------------------------------- grid
 
+// rerunResult re-runs the result shown in tab (F5, and after the row form
+// saved). A table-origin grid with an active sort/filter re-queries itself;
+// otherwise the statement (or the file import) runs again on the worker and
+// the result replaces the displayed one with the title kept. The cursor
+// stays on its row and column (clamped). Runs on the UI goroutine.
+func (a *App) rerunResult(tab *ResultTab) {
+	if tab == nil || tab.Grid == nil {
+		return
+	}
+	crow, ccol := tab.Grid.Cursor()
+	tab.Grid.KeepCursorOnRequery(crow, ccol)
+	if tab.Grid.Action("rerun") {
+		return // the grid re-queries itself and restores the cursor
+	}
+	tab.Grid.KeepCursorOnRequery(-1, 0) // no self re-query: forget the request
+	if res := tab.Grid.Result(); res != nil && res.File != nil {
+		// A file result (A29): read the file again through its import
+		// format, on the worker (the importer is Lua).
+		g, origin, title := tab.Grid, res.File, res.Title
+		a.do(func() {
+			if a.reg == nil {
+				return
+			}
+			nr, err := a.reg.Runtime().FileResult(origin, title)
+			var placed atomic.Bool
+			a.ui(func() {
+				if err != nil {
+					a.lastErr = oneLine(err.Error())
+					a.log.Add(exec.Message{Err: err})
+					return
+				}
+				if !a.results.Shows(g) {
+					return // the tab was closed while the job was queued
+				}
+				placed.Store(true)
+				g.SetResult(nr)
+				g.SetCursor(crow, ccol)
+				res.Release() // the old file cursor (Release never calls Lua)
+			})
+			if nr != nil && !placed.Load() {
+				nr.Release() // no tab shows it: close its file cursor
+			}
+		})
+		return
+	}
+	if res := tab.Grid.Result(); res != nil {
+		sql, args, origin, s := res.SQL, res.Args, res.Origin, a.sessionOf(res)
+		if s == nil {
+			if res.Session != nil && res.Session.IsFork() {
+				a.lastErr = "the session that produced this result is closed (its editor tab was closed or its connection disconnected)"
+			} else if res.Session != nil {
+				a.lastErr = "the connection of this result is closed: cd to it to reconnect"
+			}
+			return
+		}
+		g := tab.Grid
+		a.do(func() {
+			nr, err := a.runner(s).Grid(context.Background(), sql, origin, args...)
+			var placed atomic.Bool
+			a.ui(func() {
+				if err != nil {
+					a.lastErr = oneLine(err.Error())
+					return
+				}
+				if !a.results.Shows(g) {
+					return // the tab was closed while the statement ran
+				}
+				placed.Store(true)
+				nr.Title = res.Title
+				g.SetResult(nr)
+				g.SetCursor(crow, ccol)
+			})
+			if nr != nil && !placed.Load() {
+				nr.Release() // no tab shows it: release its cursor (and the main session)
+			}
+		})
+	}
+}
+
 func (a *App) gridAction(action string) bool {
 	tab := a.results.Current()
 	switch action {
@@ -940,71 +1019,14 @@ func (a *App) gridAction(action string) bool {
 	if tab.Grid == nil {
 		return false
 	}
+	if action == "rerun" {
+		a.rerunResult(tab)
+		return true
+	}
 	if tab.Grid.Action(action) {
 		return true
 	}
 	switch action {
-	case "rerun":
-		if res := tab.Grid.Result(); res != nil && res.File != nil {
-			// A file result (A29): read the file again through its import
-			// format, on the worker (the importer is Lua).
-			g, origin, title := tab.Grid, res.File, res.Title
-			a.do(func() {
-				if a.reg == nil {
-					return
-				}
-				nr, err := a.reg.Runtime().FileResult(origin, title)
-				var placed atomic.Bool
-				a.ui(func() {
-					if err != nil {
-						a.lastErr = oneLine(err.Error())
-						a.log.Add(exec.Message{Err: err})
-						return
-					}
-					if !a.results.Shows(g) {
-						return // the tab was closed while the job was queued
-					}
-					placed.Store(true)
-					g.SetResult(nr)
-					res.Release() // the old file cursor (Release never calls Lua)
-				})
-				if nr != nil && !placed.Load() {
-					nr.Release() // no tab shows it: close its file cursor
-				}
-			})
-			return true
-		}
-		if res := tab.Grid.Result(); res != nil {
-			sql, args, origin, s := res.SQL, res.Args, res.Origin, a.sessionOf(res)
-			if s == nil {
-				if res.Session != nil && res.Session.IsFork() {
-					a.lastErr = "the session that produced this result is closed (its editor tab was closed or its connection disconnected)"
-				} else if res.Session != nil {
-					a.lastErr = "the connection of this result is closed: cd to it to reconnect"
-				}
-				return true
-			}
-			g := tab.Grid
-			a.do(func() {
-				nr, err := a.runner(s).Grid(context.Background(), sql, origin, args...)
-				var placed atomic.Bool
-				a.ui(func() {
-					if err != nil {
-						a.lastErr = oneLine(err.Error())
-						return
-					}
-					if !a.results.Shows(g) {
-						return // the tab was closed while the statement ran
-					}
-					placed.Store(true)
-					nr.Title = res.Title
-					g.SetResult(nr)
-				})
-				if nr != nil && !placed.Load() {
-					nr.Release() // no tab shows it: release its cursor (and the main session)
-				}
-			})
-		}
 	case "export":
 		// The whole flow (type, settings, file) is the export command.
 		if tab.Grid.Result() != nil {

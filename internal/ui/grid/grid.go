@@ -106,8 +106,9 @@ type Grid struct {
 	*tview.Table
 	opts    Options
 	content *content
-	height  int // inner height of the last draw (page size)
-	width   int // inner width of the last draw
+	height  int     // inner height of the last draw (page size)
+	keep    *[2]int // cursor to restore after the next re-query (KeepCursorOnRequery)
+	width   int     // inner width of the last draw
 
 	state State
 	gen   int // bumped by SetSource: stale re-queries are dropped
@@ -215,6 +216,10 @@ func (g *Grid) replaceSource(src Source) {
 	g.Table.SetContent(g.content)
 	g.Table.SetOffset(0, 0)
 	g.selectDisplay(0, col)
+	if k := g.keep; k != nil {
+		g.keep = nil
+		g.selectDisplay(k[0], k[1])
+	}
 }
 
 // Result returns the displayed *exec.Result (after a server-side sort or
@@ -262,6 +267,25 @@ func (g *Grid) cellAt(row, col int) (rec, c int, ok bool) {
 		return -1, c, false
 	}
 	return g.content.srcIndex(disp), c, true
+}
+
+// Cursor returns the selected display row (-1 when there are none) and
+// column (attribute), in either view.
+func (g *Grid) Cursor() (row, col int) { return g.cursor() }
+
+// SetCursor selects display row and column, clamped to the displayed
+// result (a negative row selects the first).
+func (g *Grid) SetCursor(row, col int) { g.selectDisplay(row, col) }
+
+// KeepCursorOnRequery makes the next server-side re-query (Action
+// "rerun") restore the cursor to row and column instead of the first row;
+// a negative row cancels the request.
+func (g *Grid) KeepCursorOnRequery(row, col int) {
+	if row < 0 {
+		g.keep = nil
+		return
+	}
+	g.keep = &[2]int{row, col}
 }
 
 // selectDisplay selects display row disp (clamped) and column col.
