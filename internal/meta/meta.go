@@ -48,6 +48,45 @@ func (p Path) String() string {
 	return "/" + strings.Join(parts, "/")
 }
 
+// WithName returns the path of the object named by the unquoted name parts
+// relative to p: obj, schema.obj or db.schema.obj on dialects with schemas
+// (hasSchemas), obj or db.obj otherwise. Missing parts keep p's database
+// and schema. It returns false for too many parts.
+func (p Path) WithName(parts []string, hasSchemas bool) (Path, bool) {
+	at := Path{Conn: p.Conn, Database: p.Database, Schema: p.Schema}
+	switch {
+	case len(parts) == 1:
+		at.Object = parts[0]
+	case len(parts) == 2 && hasSchemas:
+		at.Schema, at.Object = parts[0], parts[1]
+	case len(parts) == 2:
+		at.Database, at.Object = parts[0], parts[1]
+	case len(parts) == 3 && hasSchemas:
+		at.Database, at.Schema, at.Object = parts[0], parts[1], parts[2]
+	default:
+		return Path{}, false
+	}
+	return at, true
+}
+
+// MatchObject looks up name among objs: an exact match wins, else the only
+// case-insensitive one (unquoted names folded by the server). It returns
+// false when there is none or the case-insensitive match is ambiguous.
+func MatchObject(objs []Object, name string) (Object, bool) {
+	for _, o := range objs {
+		if o.Name == name {
+			return o, true
+		}
+	}
+	found, n := Object{}, 0
+	for _, o := range objs {
+		if strings.EqualFold(o.Name, name) {
+			found, n = o, n+1
+		}
+	}
+	return found, n == 1
+}
+
 // Object is an entry returned by Dialect.ListObjects.
 type Object struct {
 	Name    string

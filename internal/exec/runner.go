@@ -204,7 +204,8 @@ func (r *Runner) RunStatement(ctx context.Context, st sqltext.Statement, last bo
 		if len(cols) > 0 {
 			set++
 			title := Shorten(st.Text, 30)
-			res := &Result{Title: title, SQL: st.Text, Line: st.Line, Columns: cols, MaxRows: r.MaxRows, Session: r.Sess}
+			res := &Result{Title: title, SQL: st.Text, Line: st.Line, Columns: cols, MaxRows: r.MaxRows, Session: r.Sess,
+				RunAt: r.Sess.Path()}
 			cur := &Cursor{rows: rows, cols: cols}
 			res.cursor = cur
 			if lazy {

@@ -88,7 +88,14 @@ type Result struct {
 	// Session is the session that produced the result (nil for file and
 	// constructed results). Re-runs and requeries go there (A32: an editor
 	// tab's result belongs to the tab's session, not the current path's).
-	Session  *session.Session
+	Session *session.Session
+	// RunAt is the connection, database and schema of Session when the
+	// statement ran (A33). A free result of a simple single-table SELECT
+	// is editable in the row form: its table name is resolved against
+	// RunAt when the form is opened, so a later USE does not change it.
+	// Unlike Origin it does not switch the grid to server-side sort and
+	// filter.
+	RunAt    meta.Path
 	Duration time.Duration
 	MaxRows  int
 	// PageSize is the number of rows per page; 0 means no paging (the

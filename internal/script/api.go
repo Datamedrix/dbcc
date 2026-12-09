@@ -483,27 +483,13 @@ func (rt *Runtime) ResolveObject(ctx context.Context, conn, name string, kinds d
 			return nil, err
 		}
 		cur := s.Path()
-		at = meta.Path{Conn: s.Profile.Name, Database: cur.Database, Schema: cur.Schema}
-		if s.Dialect.HasSchemas() {
-			switch len(parts) {
-			case 1:
-				at.Object = parts[0]
-			case 2:
-				at.Schema, at.Object = parts[0], parts[1]
-			case 3:
-				at.Database, at.Schema, at.Object = parts[0], parts[1], parts[2]
-			default:
+		cur.Conn = s.Profile.Name
+		var ok bool
+		if at, ok = cur.WithName(parts, s.Dialect.HasSchemas()); !ok {
+			if s.Dialect.HasSchemas() {
 				return nil, fmt.Errorf("%q: too many name parts", name)
 			}
-		} else {
-			switch len(parts) {
-			case 1:
-				at.Object = parts[0]
-			case 2:
-				at.Database, at.Object = parts[0], parts[1]
-			default:
-				return nil, fmt.Errorf("%q: too many name parts (%s has no schema level)", name, s.Dialect.Name())
-			}
+			return nil, fmt.Errorf("%q: too many name parts (%s has no schema level)", name, s.Dialect.Name())
 		}
 		if at.Database == "" {
 			return nil, fmt.Errorf("%q: no database selected; cd into a database or qualify the name", name)
@@ -519,29 +505,12 @@ func (rt *Runtime) ResolveObject(ctx context.Context, conn, name string, kinds d
 	if err != nil {
 		return nil, err
 	}
-	var found *meta.Object
-	for i := range objs {
-		if objs[i].Name == at.Object {
-			found = &objs[i]
-			break
-		}
-	}
-	if found == nil {
-		var folded []int
-		for i := range objs {
-			if strings.EqualFold(objs[i].Name, at.Object) {
-				folded = append(folded, i)
-			}
-		}
-		if len(folded) == 1 {
-			found = &objs[folded[0]]
-		}
-	}
-	if found == nil {
+	found, ok := meta.MatchObject(objs, at.Object)
+	if !ok {
 		return nil, fmt.Errorf("no such object: %s in %s", at.Object, list)
 	}
 	at.Object = found.Name
-	return &Resolved{Object: *found, Path: at, SQL: s.Dialect.Qualify(at), Session: s}, nil
+	return &Resolved{Object: found, Path: at, SQL: s.Dialect.Qualify(at), Session: s}, nil
 }
 
 // object table: {name=, kind=, comment=, conn=, parts={conn=,database=,schema=,object=}, sql=};

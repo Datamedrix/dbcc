@@ -476,6 +476,7 @@ Ein lazy geladenes Ergebnis hält die Hauptsitzung. Jedes neue Statement schlie�
 
 - **table-origin**: erzeugt von `ll`, `head`, `tail` oder durch Öffnen einer Tabelle oder View aus dem Baum. Das Grid kennt Objekt und Metadaten. Sortieren und Filtern laufen serverseitig, freies `WHERE` und Zeilenbearbeitung sind möglich.
 - **free**: alles andere (eigene Abfragen). Sortieren und Filtern wirken lokal auf die geladenen Zeilen der aktuellen Seite.
+- **free, aber bearbeitbar**: das Ergebnis eines **einfachen SELECT auf eine Tabelle**, z. B. `SELECT * FROM kunden WHERE ort = 'Bonn' ORDER BY name` oder `SELECT k.id, k.name FROM shop.kunden k LIMIT 50` (MSSQL auch `SELECT TOP (100) …`). Erlaubt sind `*` und schlichte Spaltennamen (auch `k.id`, `kunden.*`) und danach `WHERE`, `ORDER BY`, `LIMIT`/`OFFSET`/`FETCH`; nicht erlaubt sind Joins, Spaltenaliase (`AS`), Ausdrücke und Funktionen, `DISTINCT`, `GROUP BY`, `UNION` und Unterabfragen im `FROM`. Sortieren, Filtern und `F5` verhalten sich wie bei jedem freien Ergebnis (`F5` führt dein Statement unverändert aus), aber `F4`/`F7` öffnen das Zeilenformular. Die Tabelle wird erst dann gesucht, in der Datenbank, in der das Statement lief.
 
 ### Seiten und Nachladen
 
@@ -530,8 +531,8 @@ Solange eine Neuabfrage läuft, werden weitere Sortier- oder Filteränderungen m
 | Taste | Wirkung |
 |---|---|
 | `F5` | Abfrage erneut ausführen (table-origin mit aktivem Sortieren/Filter: mit diesem Zustand; sonst das ursprüngliche Statement mit seinen Argumenten) |
-| `F4` | Datensatz unter dem Cursor bearbeiten (Zeilenformular; nur table-origin) |
-| `F7` | Neue Zeile (Zeilenformular; nur table-origin) |
+| `F4` | Datensatz unter dem Cursor bearbeiten (Zeilenformular; table-origin oder einfaches SELECT auf eine Tabelle) |
+| `F7` | Neue Zeile (Zeilenformular; table-origin oder einfaches SELECT auf eine Tabelle) |
 | `e` | Das ganze Ergebnis exportieren: Typ, Einstellungen und Datei in Dialogen (siehe [Export eines Ergebnisses](#export-eines-ergebnisses)) |
 | `[` / `]` | Vorheriger / nächster Ergebnistab |
 | `Alt+X` | Ergebnistab schließen und Speicher freigeben. Der Messages-Tab bleibt immer. |
@@ -590,8 +591,9 @@ Ein Formular zum Einfügen und Bearbeiten von Zeilen einer Tabelle.
 
 - **Neue Zeile:** `F7` im Baum auf einer Tabelle, oder `F7` in einem table-origin-Ergebnis.
 - **Bearbeiten:** `F4` in einem table-origin-Ergebnis für den Datensatz unter dem Cursor.
+- Beides auch im Ergebnis eines **einfachen SELECT auf eine Tabelle** aus dem Editor (siehe [Herkunft eines Ergebnisses](#herkunft-eines-ergebnisses)). Das Formular schreibt über die Sitzung, die das Ergebnis erzeugt hat – beim Editor-Tab also über dessen eigene Sitzung und Transaktion. Tabellenspalten, die nicht im Ergebnis stehen, bleiben unberührt.
 
-In schreibgeschützten Profilen sind Formulare gesperrt („read-only profile: forms are disabled“). Freie Ergebnisse haben kein Formular („forms need a table-origin result (ll, head, or the tree)“).
+In schreibgeschützten Profilen sind Formulare gesperrt („read-only profile: forms are disabled“). Andere freie Ergebnisse haben kein Formular („forms need a table-origin result or a simple single-table SELECT …“); gibt es die Tabelle des SELECT nicht mehr, meldet dbcc „no such table: …“.
 
 **Bearbeiten setzt voraus**, dass der Datensatz eindeutig identifiziert werden kann: Die Tabelle braucht einen Primärschlüssel oder einen eindeutigen Schlüssel, dessen Spalten alle im Ergebnis vorhanden und in dieser Zeile nicht NULL sind. Views können nicht bearbeitet werden. Sonst erklärt ein Hinweis, warum.
 

@@ -21,6 +21,7 @@ import (
 	"dbcc/internal/meta"
 	"dbcc/internal/script"
 	"dbcc/internal/session"
+	"dbcc/internal/sqltext"
 	"dbcc/internal/ui/complete"
 	"dbcc/internal/ui/form"
 	"dbcc/internal/ui/grid"
@@ -168,11 +169,36 @@ func (a *App) openForm(p meta.Path, mode form.Mode, res *exec.Result, row exec.R
 			p.Conn = s.Profile.Name
 		}
 	}
-	s := a.ws.Sessions()[p.Conn]
+	s, why := a.formSession(p, res)
 	if s == nil {
-		a.lastErr = "no connection for " + p.String()
+		a.lastErr = why
 		return
 	}
+	a.openFormOn(s, p, mode, res, row, afterSave)
+}
+
+// formSession returns the session a form on p writes through: the session
+// that produced res while it is on p's connection — an editor tab's own
+// session, so the edit joins the tab's transaction (A32, A33) — else the
+// connection's session. A result of a closed editor tab never falls back
+// to another session. why says what is missing when s is nil.
+func (a *App) formSession(p meta.Path, res *exec.Result) (s *session.Session, why string) {
+	if res != nil && res.Session != nil && res.Session.Profile.Name == p.Conn {
+		if s := a.sessionOf(res); s != nil && s.Profile.Name == p.Conn {
+			return s, ""
+		}
+		if res.Session.IsFork() {
+			return nil, "the session that produced this result is closed (its editor tab was closed)"
+		}
+	}
+	if s := a.ws.Sessions()[p.Conn]; s != nil {
+		return s, ""
+	}
+	return nil, "no connection for " + p.String()
+}
+
+// openFormOn is openForm on session s.
+func (a *App) openFormOn(s *session.Session, p meta.Path, mode form.Mode, res *exec.Result, row exec.Row, afterSave func()) {
 	if s.Profile.ReadOnly {
 		a.lastErr = "read-only profile: forms are disabled"
 		return
@@ -228,28 +254,101 @@ func (a *App) openForm(p meta.Path, mode form.Mode, res *exec.Result, row exec.R
 	})
 }
 
+// errFormSource is the status message of F4/F7 on a result the row form
+// cannot write to.
+const errFormSource = "forms need a table-origin result or a simple single-table SELECT (ll, head, the tree, or SELECT … FROM one table)"
+
 // gridFormAction handles F4 (edit record) and F7 (new row) in the grid.
 func (a *App) gridFormAction(action string, tab *ResultTab) bool {
 	if tab.Grid == nil {
 		return false
 	}
 	res := tab.Grid.Result()
-	if res == nil || res.Origin == nil {
-		a.lastErr = "forms need a table-origin result (ll, head, or the tree)"
+	if res == nil {
+		a.lastErr = errFormSource
+		return true
+	}
+	var mode form.Mode
+	var row exec.Row
+	switch action {
+	case "new_row":
+		mode = form.ModeNew
+	case "edit_row":
+		var ok bool
+		if row, ok = tab.Grid.CurrentRow(); !ok {
+			return true
+		}
+		mode = form.ModeEdit
+	default:
 		return true
 	}
 	rerun := func() { tab.Grid.Action("rerun") }
-	switch action {
-	case "new_row":
-		a.openForm(res.Origin.Object, form.ModeNew, res, nil, rerun)
-	case "edit_row":
-		row, ok := tab.Grid.CurrentRow()
-		if !ok {
-			return true
-		}
-		a.openForm(res.Origin.Object, form.ModeEdit, res, row, rerun)
+	if res.Origin != nil {
+		a.openForm(res.Origin.Object, mode, res, row, rerun)
+		return true
 	}
+	a.openSelectForm(mode, res, row, rerun)
 	return true
+}
+
+// openSelectForm opens the row form on a free result of a simple
+// single-table SELECT (A33). The table name of the statement is resolved
+// against the database and schema the statement ran in (Result.RunAt) and
+// looked up in the metadata cache on the worker, only now: running a
+// SELECT costs no metadata query. Sort and filter of the grid stay local.
+// Runs on the UI goroutine.
+func (a *App) openSelectForm(mode form.Mode, res *exec.Result, row exec.Row, afterSave func()) {
+	if res.File != nil || res.Session == nil || res.SQL == "" {
+		a.lastErr = errFormSource
+		return
+	}
+	s := a.sessionOf(res)
+	if s == nil || s.Profile.Name != res.Session.Profile.Name {
+		a.lastErr = "the session that produced this result is closed (its editor tab was closed)"
+		return
+	}
+	parts, ok := sqltext.SimpleSelectTable(s.Dialect.Tokenizer(), res.SQL)
+	if !ok {
+		a.lastErr = errFormSource
+		return
+	}
+	name := strings.Join(parts, ".")
+	at := res.RunAt
+	if at.Conn == "" {
+		at = s.Path()
+	}
+	p, ok := at.WithName(parts, s.Dialect.HasSchemas())
+	if !ok || p.Database == "" || (s.Dialect.HasSchemas() && p.Schema == "") {
+		a.lastErr = "no such table: " + name
+		return
+	}
+	a.do(func() {
+		objs, err := a.meta.Objects(context.Background(), p)
+		if err != nil {
+			a.message(exec.Message{Err: fmt.Errorf("form: %w", err)})
+			return
+		}
+		var rel []meta.Object
+		for _, o := range objs {
+			switch o.Kind {
+			case meta.KindTable, meta.KindView, meta.KindMaterializedView:
+				rel = append(rel, o)
+			}
+		}
+		o, ok := meta.MatchObject(rel, p.Object)
+		// queue, not ui: openFormOn queues the next worker job itself.
+		a.queue(func() {
+			switch {
+			case !ok:
+				a.lastErr = "no such table: " + name
+			case o.Kind != meta.KindTable:
+				a.lastErr = fmt.Sprintf("%s is a %s; only tables can be edited", o.Name, o.Kind)
+			default:
+				p.Object = o.Name
+				a.openFormOn(s, p, mode, res, row, afterSave)
+			}
+		})
+	})
 }
 
 // ---------------------------------------------------------------- completion

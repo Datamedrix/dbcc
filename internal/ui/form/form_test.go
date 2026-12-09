@@ -453,6 +453,30 @@ func TestEditUpdate(t *testing.T) {
 	}
 }
 
+// A result with only some of the table's columns (SELECT id, code, name
+// FROM items, A33): the missing columns are untouched and never written;
+// only the changed field is in the UPDATE.
+func TestEditColumnSubset(t *testing.T) {
+	cols := []exec.ColumnInfo{{Name: "name"}, {Name: "ID"}, {Name: "code"}}
+	row := exec.Row{"n1", "7", "c1"}
+	h := newHarness(t, Options{Mode: ModeEdit, Columns: cols, Row: row})
+	if !strings.Contains(h.draw(), " Edit d.items (id=7) ") {
+		t.Fatalf("title:\n%s", h.draw())
+	}
+	if fi := h.field("price"); fi.State != Untouched {
+		t.Fatalf("price (not in the result) %+v", fi)
+	}
+	h.goTo("name")
+	h.typ("x")
+	h.key(tcell.KeyF2)
+	if len(h.be.execs) != 1 {
+		t.Fatalf("execs %v", h.be.execs)
+	}
+	if c := h.be.execs[0]; c.q != "UPDATE `d`.`items` SET `name` = ? WHERE `id` = ?" || !reflect.DeepEqual(c.args, []any{"n1x", "7"}) {
+		t.Fatalf("update %q %#v", c.q, c.args)
+	}
+}
+
 func TestEditAffectedNotOne(t *testing.T) {
 	cols, row := editRow()
 	h := newHarness(t, Options{Mode: ModeEdit, Columns: cols, Row: row})

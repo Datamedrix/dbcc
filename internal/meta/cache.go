@@ -122,24 +122,15 @@ func (c *Cache) Table(ctx context.Context, obj Path) (*Table, error) {
 	return e.table, nil
 }
 
-// FindObject looks up name among the objects of at: an exact match wins,
-// then a case-insensitive one. It returns false if there is none.
+// FindObject looks up name among the objects of at with MatchObject: an
+// exact match wins, then the only case-insensitive one. It returns false
+// if there is none (or the objects cannot be loaded).
 func (c *Cache) FindObject(ctx context.Context, at Path, name string) (Object, bool) {
 	objs, err := c.Objects(ctx, at)
 	if err != nil {
 		return Object{}, false
 	}
-	for _, o := range objs {
-		if o.Name == name {
-			return o, true
-		}
-	}
-	for _, o := range objs {
-		if strings.EqualFold(o.Name, name) {
-			return o, true
-		}
-	}
-	return Object{}, false
+	return MatchObject(objs, name)
 }
 
 func (c *Cache) get(ctx context.Context, k cacheKey, load func(Loader) (*entry, error)) (*entry, error) {
