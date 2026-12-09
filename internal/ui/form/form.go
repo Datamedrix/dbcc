@@ -464,6 +464,34 @@ func (f *Form) HintLine() string {
 	return f.opts.Hints
 }
 
+// ActionLabels returns the footer label of every action whose key works
+// right now, by action name (ActionSave …). It follows the same overlay
+// order as HandleKey: a save in progress, the discard question, the lookup
+// window and the ENUM list swallow all keys (no labels); the multi-line
+// editor applies on save and lookup; the form itself offers save, save+new
+// and, depending on the field, lookup, list or editor. The app maps the
+// actions to F-keys through its keymap.
+func (f *Form) ActionLabels() map[string]string {
+	switch {
+	case f.closed, f.busy, f.confirm, f.look != nil, f.popup != nil:
+		return nil
+	case f.editor != nil:
+		return map[string]string{ActionSave: "Apply", ActionLookup: "Apply"}
+	}
+	out := map[string]string{ActionSave: "Save", ActionSaveNew: "Save+New"}
+	if fl := f.curField(); fl != nil && f.refusal == "" {
+		switch fl.kind {
+		case KindFK:
+			out[ActionLookup] = "Lookup"
+		case KindEnum:
+			out[ActionLookup] = "List"
+		case KindText, KindLongText:
+			out[ActionLookup] = "Editor"
+		}
+	}
+	return out
+}
+
 // InputHandler implements tview.Primitive.
 func (f *Form) InputHandler() func(ev *tcell.EventKey, setFocus func(p tview.Primitive)) {
 	return f.WrapInputHandler(func(ev *tcell.EventKey, setFocus func(p tview.Primitive)) {

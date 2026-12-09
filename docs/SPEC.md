@@ -334,7 +334,7 @@ Cache metadata per schema, loaded lazily on first use. Invalidate after any stat
 ```
 
 - Panes: object tree on the left (section 7.2); editor with tabs and result area with tabs on the right; command line below. Tab and Shift+Tab cycle the focus.
-- The footer shows the F-key labels **for the focused pane**; it changes with focus.
+- The footer shows the F-key labels **for the focused pane**; it changes with focus. While a modal page is in front the main-screen labels are not shown, as global keys do not reach modals: the row form shows its own (`2Save`, `4Editor`/`Lookup`/`List` by field kind, `6Save+New`; in the multi-line editor `2Apply`, `4Apply`; derived from `Form.ActionLabels` and the `form` pane bindings, so rebinding is respected); the lookup window, the ENUM list and all other dialogs show an empty footer.
 - The status line shows profile, transaction state, row count (with `+` while more can be loaded, `partial` or `capped` where applicable; paged results show the page, e.g. `rows 3,001–6,000 · page 2 +`, section 10.2), duration, and active sort and filter.
 - In manual-transaction profiles the status line shows `TXN OPEN` after the first statement and flags statements that commit implicitly (MySQL and MariaDB DDL).
 - Read-only profiles show `READ ONLY` permanently.

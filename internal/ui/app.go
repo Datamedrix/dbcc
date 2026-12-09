@@ -98,6 +98,7 @@ type App struct {
 	complete   bool // completion list requested by key (spec 5.1)
 	cmdList    bool // the command-line completion list is open
 	modalStack []string
+	rowForm    *form.Form // the open row form (front page "form"), else nil
 	lastErr    string
 
 	hist             *history.History
@@ -370,9 +371,29 @@ func (a *App) pane() string {
 	return PaneGlobal
 }
 
+// modalLabels are the F-key labels while a modal page is in front. Global
+// keys do not reach a modal (globalKeys passes them on to the window), so
+// the main-screen labels would lie. Only the row form has F-keys.
+func (a *App) modalLabels(name string) (l [10]string) {
+	if name != "form" || a.rowForm == nil {
+		return l
+	}
+	labels := a.rowForm.ActionLabels()
+	for _, b := range a.keymap.Bindings(PaneForm) {
+		if b.Key.Code >= tcell.KeyF1 && b.Key.Code <= tcell.KeyF10 && b.Key.Mod == 0 {
+			if lb, ok := labels[b.Action]; ok {
+				l[int(b.Key.Code-tcell.KeyF1)] = lb
+			}
+		}
+	}
+	return l
+}
+
 func (a *App) beforeDraw() {
 	pane := a.pane()
-	if pane == PaneTerm {
+	if name, _ := a.pages.GetFrontPage(); name != "main" {
+		a.footer.SetLabels(a.modalLabels(name))
+	} else if pane == PaneTerm {
 		a.footer.SetLabels([10]string{}) // the F-keys belong to the shell
 	} else {
 		a.footer.SetLabels(a.keymap.Footer(pane))

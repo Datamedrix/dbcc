@@ -233,6 +233,7 @@ func (a *App) openFormOn(s *session.Session, p meta.Path, mode form.Mode, res *e
 					Title: a.theme.Title,
 				},
 				OnClose: func(saved bool) {
+					a.rowForm = nil
 					a.closeModal("form", prev)
 					if saved && afterSave != nil {
 						afterSave()
@@ -248,6 +249,7 @@ func (a *App) openFormOn(s *session.Session, p meta.Path, mode form.Mode, res *e
 				}
 			}
 			f := form.New(opts)
+			a.rowForm = f
 			_, _, w, h := a.pages.GetRect()
 			a.modal("form", f, max(w*9/10, 40), max(h*9/10, 12))
 		})
