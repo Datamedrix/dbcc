@@ -230,7 +230,7 @@ func (a *App) openFormOn(s *session.Session, p meta.Path, mode form.Mode, res *e
 				Theme: &form.Theme{
 					Text: a.theme.Text, Dim: a.theme.Dim, Accent: a.theme.Accent, Error: a.theme.Error,
 					Warn: a.theme.Warn, OK: a.theme.OK, Border: a.theme.Border, BorderFocus: a.theme.BorderFocus,
-					Title: a.theme.Title,
+					Title: a.theme.Title, HintFg: a.theme.StatusFg, HintBg: a.theme.StatusBg,
 				},
 				OnClose: func(saved bool) {
 					a.rowForm = nil

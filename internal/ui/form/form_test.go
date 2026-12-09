@@ -690,3 +690,58 @@ func TestAsync(t *testing.T) {
 		t.Fatalf("after done: %v", h.be.execs)
 	}
 }
+
+// resize changes the form and screen size and redraws.
+func (h *harness) resize(w, ht int) string {
+	h.scr.SetSize(w, ht)
+	h.f.SetRect(0, 0, w, ht)
+	return h.draw()
+}
+
+func TestScrollMarkers(t *testing.T) {
+	h := newHarness(t, Options{Mode: ModeNew})
+	n := len(h.f.Fields())
+	// Small screen: inner height 8, 6 field rows.
+	out := h.resize(100, 10)
+	if !strings.Contains(out, "▼ ") || strings.Contains(out, "▲ ") {
+		t.Fatalf("top of long form: want only ▼:\n%s", out)
+	}
+	if want := fmt.Sprintf("▼ %d more", n-6); !strings.Contains(out, want) {
+		t.Fatalf("want %q:\n%s", want, out)
+	}
+	h.key(tcell.KeyPgDn)
+	out = h.draw()
+	if !strings.Contains(out, "▲ ") {
+		t.Fatalf("after PgDn want ▲:\n%s", out)
+	}
+	for i := 0; i < n; i++ {
+		h.key(tcell.KeyDown)
+	}
+	out = h.draw()
+	if !strings.Contains(out, fmt.Sprintf("▲ %d more", n-6)) || strings.Contains(out, "▼ ") {
+		t.Fatalf("at end want only ▲ %d more:\n%s", n-6, out)
+	}
+	// Everything fits: no markers.
+	out = h.resize(140, 60)
+	if strings.Contains(out, "▲") || strings.Contains(out, "▼") {
+		t.Fatalf("fitting form must show no markers:\n%s", out)
+	}
+}
+
+func TestHintLineColours(t *testing.T) {
+	th := DefaultTheme()
+	h := newHarness(t, Options{Mode: ModeNew, Theme: th})
+	h.draw()
+	cells, w, ht := h.scr.GetContents()
+	// Hint line is the last inner row (above the bottom border).
+	for x := 1; x < w-1 && x < 138; x++ {
+		c := cells[(ht-2)*w+x]
+		fg, bg, _ := c.Style.Decompose()
+		if bg != th.HintBg {
+			t.Fatalf("hint cell %d bg = %v, want %v", x, bg, th.HintBg)
+		}
+		if len(c.Bytes) > 0 && c.Bytes[0] != ' ' && fg != th.HintFg {
+			t.Fatalf("hint cell %d fg = %v, want %v", x, fg, th.HintFg)
+		}
+	}
+}

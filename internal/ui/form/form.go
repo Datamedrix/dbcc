@@ -48,6 +48,8 @@ type Backend interface {
 type Theme struct {
 	Text, Dim, Accent, Error, Warn, OK tcell.Color
 	Border, BorderFocus, Title         tcell.Color
+	// HintFg/HintBg colour the hint line (the app maps its status bar colours).
+	HintFg, HintBg tcell.Color
 }
 
 // DefaultTheme uses the terminal colours and the 16 basic colours.
@@ -56,6 +58,7 @@ func DefaultTheme() *Theme {
 		Text: tcell.ColorDefault, Dim: tcell.ColorGray, Accent: tcell.ColorTeal,
 		Error: tcell.ColorRed, Warn: tcell.ColorYellow, OK: tcell.ColorGreen,
 		Border: tcell.ColorGray, BorderFocus: tcell.ColorTeal, Title: tcell.ColorDefault,
+		HintFg: tcell.ColorWhite, HintBg: tcell.ColorNavy,
 	}
 }
 
@@ -1222,6 +1225,10 @@ func (f *Form) Draw(screen tcell.Screen) {
 	if f.cur >= f.offset+rows {
 		f.offset = f.cur - rows + 1
 	}
+	// After a resize no blank rows below the last field.
+	if f.offset+rows > len(f.fields) {
+		f.offset = max(len(f.fields)-rows, 0)
+	}
 	nameW, typeW := 4, 4
 	for _, fl := range f.fields {
 		nameW = max(nameW, width(fl.col.Name))
@@ -1297,7 +1304,21 @@ func (f *Form) Draw(screen tcell.Screen) {
 	if rows < h {
 		put(screen, x, y+h-2, w, clip(f.msg, w), tcell.StyleDefault.Foreground(f.msgColor))
 	}
-	put(screen, x, y+h-1, w, clip(f.HintLine(), w), dim)
+	hint := tcell.StyleDefault.Foreground(f.theme.HintFg).Background(f.theme.HintBg)
+	put(screen, x, y+h-1, w, strings.Repeat(" ", w), hint)
+	put(screen, x, y+h-1, w, clip(" "+f.HintLine(), w), hint)
+
+	// Scroll markers on the top and bottom border: fields hidden above and
+	// below the visible window.
+	mk := tcell.StyleDefault.Foreground(f.theme.Accent).Bold(true)
+	if above := f.offset; above > 0 {
+		s := fmt.Sprintf(" ▲ %d more ", above)
+		put(screen, x+w-width(s)-1, y-1, width(s), s, mk)
+	}
+	if below := len(f.fields) - f.offset - rows; below > 0 {
+		s := fmt.Sprintf(" ▼ %d more ", below)
+		put(screen, x+w-width(s)-1, y+h, width(s), s, mk)
+	}
 
 	switch {
 	case f.look != nil:
