@@ -1204,6 +1204,11 @@ func (f *Form) display(fl *field, focused bool) (string, tcell.Style) {
 
 // Draw implements tview.Primitive.
 func (f *Form) Draw(screen tcell.Screen) {
+	// Focus moves between fields without tview's Application.SetFocus, so a
+	// cursor shown by the previously focused input would stay visible. Hide it
+	// here; an input drawn below (focused field, editor, lookup filter) shows
+	// it again.
+	screen.HideCursor()
 	if f.HasFocus() {
 		f.SetBorderColor(f.theme.BorderFocus)
 	} else {

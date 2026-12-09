@@ -745,3 +745,33 @@ func TestHintLineColours(t *testing.T) {
 		}
 	}
 }
+
+// Focus moving from an input field to a TEXT field must hide the cursor the
+// input showed; the form changes focus without tview's SetFocus.
+func TestCursorHiddenOnTextField(t *testing.T) {
+	h := newHarness(t, Options{Mode: ModeNew})
+	moveTo := func(col string) {
+		t.Helper()
+		for i := 0; h.f.Current() != col; i++ {
+			if i > len(h.f.Fields()) {
+				t.Fatalf("field %q not reached", col)
+			}
+			h.key(tcell.KeyDown)
+		}
+	}
+	moveTo("qty")
+	h.draw()
+	if _, _, visible := h.scr.GetCursor(); !visible {
+		t.Fatal("cursor must be visible on an integer input field")
+	}
+	moveTo("body")
+	for _, fi := range h.f.Fields() {
+		if fi.Column == "body" && fi.Kind != KindLongText {
+			t.Fatalf("body kind = %v, want KindLongText", fi.Kind)
+		}
+	}
+	h.draw()
+	if _, _, visible := h.scr.GetCursor(); visible {
+		t.Fatal("cursor must be hidden on a TEXT field")
+	}
+}
