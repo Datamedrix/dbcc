@@ -198,7 +198,7 @@ func New(opts Options) *Form {
 		opts.FetchSize = 200
 	}
 	if opts.Hints == "" {
-		opts.Hints = "F2 Save  F6 Save+New  F4 Lookup/Editor  ^N NULL  ^U Untouched  Esc Cancel"
+		opts.Hints = defaultHints
 	}
 	f := &Form{Box: tview.NewBox(), opts: opts, theme: opts.Theme, table: opts.Table}
 	f.SetBorder(true).SetTitleAlign(tview.AlignLeft)
@@ -438,6 +438,31 @@ func (f *Form) fieldOf(col string) *field {
 }
 
 // ---------------------------------------------------------------- keys
+
+const (
+	defaultHints = "F2 Save+Close  F6 Save+New  F4 Lookup/Editor  ^N NULL  ^U Untouched  Esc Cancel"
+	hintConfirm  = "y Discard changes  n/Esc Keep editing"
+	hintEditor   = "F2/F4 Apply to field (F2 again saves the record)  Esc Discard"
+	hintLookup   = "Type to filter  ↑↓ Select  Enter Choose  Esc Close"
+	hintPopup    = "↑↓ Select  Enter Choose  Esc Close"
+)
+
+// HintLine is the key-hint footer for what is active: the discard question,
+// the lookup window, the multi-line editor, the ENUM list or the form itself
+// (whose line Options.Hints may replace).
+func (f *Form) HintLine() string {
+	switch {
+	case f.confirm:
+		return hintConfirm
+	case f.look != nil:
+		return hintLookup
+	case f.editor != nil:
+		return hintEditor
+	case f.popup != nil:
+		return hintPopup
+	}
+	return f.opts.Hints
+}
 
 // InputHandler implements tview.Primitive.
 func (f *Form) InputHandler() func(ev *tcell.EventKey, setFocus func(p tview.Primitive)) {
@@ -953,7 +978,7 @@ func (f *Form) openEditor(fl *field) {
 	}
 	ta := tview.NewTextArea().SetText(v, false)
 	ta.SetBorder(true).SetBorderColor(f.theme.BorderFocus).
-		SetTitle(" " + fl.col.Name + " " + fl.col.DataType + " — F2/F4 apply, Esc discard ").SetTitleAlign(tview.AlignLeft)
+		SetTitle(" " + fl.col.Name + " " + fl.col.DataType + " — F2/F4 apply to field, Esc discard ").SetTitleAlign(tview.AlignLeft)
 	f.editor, f.edFld = ta, fl
 }
 
@@ -1244,7 +1269,7 @@ func (f *Form) Draw(screen tcell.Screen) {
 	if rows < h {
 		put(screen, x, y+h-2, w, clip(f.msg, w), tcell.StyleDefault.Foreground(f.msgColor))
 	}
-	put(screen, x, y+h-1, w, clip(f.opts.Hints, w), dim)
+	put(screen, x, y+h-1, w, clip(f.HintLine(), w), dim)
 
 	switch {
 	case f.look != nil:

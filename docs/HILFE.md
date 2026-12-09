@@ -630,7 +630,7 @@ Feldzustände: **untouched** (unberührt), **value** (ein Wert, auch der leere S
 | `Space`/`Enter` | Boolean umschalten; SET: Element umschalten |
 | `Left`/`Right` | SET: Element wählen; ENUM: Wert durchschalten |
 
-Im Mehrzeilen-Editor übernehmen `F2` oder `F4` den Text, `Esc` verwirft ihn. In der ENUM-Liste wählt `Enter`, `Esc` schließt.
+Im Mehrzeilen-Editor übernehmen `F2` oder `F4` den Text nur **ins Feld** und schließen den Editor; der Datensatz wird erst durch ein zweites `F2` im Formular gespeichert. `Esc` verwirft den Text. In der ENUM-Liste wählt `Enter`, `Esc` schließt. Die Fußzeile des Formulars zeigt immer die Tasten des gerade aktiven Fensters (Formular, Mehrzeilen-Editor, Suchfenster, ENUM-Liste, Verwerfen-Rückfrage).
 
 ### Erzeugte Statements
 

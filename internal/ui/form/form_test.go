@@ -280,6 +280,9 @@ func TestStateTransitions(t *testing.T) {
 	if !strings.Contains(scr, "it's done") {
 		t.Fatalf("drop-down not drawn:\n%s", scr)
 	}
+	if got := h.f.HintLine(); got != hintPopup {
+		t.Fatalf("popup hint %q", got)
+	}
 	h.key(tcell.KeyDown)
 	h.key(tcell.KeyEnter)
 	if fi := h.field("status"); fi.State != Value || fi.Value != "active" {
@@ -292,10 +295,16 @@ func TestStateTransitions(t *testing.T) {
 	if _, ok := h.f.EditorText(); !ok {
 		t.Fatal("editor not open")
 	}
+	if got := h.f.HintLine(); got != hintEditor || !strings.Contains(got, "F2 again saves the record") {
+		t.Fatalf("editor hint %q", got)
+	}
 	h.typ("{")
 	h.key(tcell.KeyEnter)
 	h.typ("}")
 	h.key(tcell.KeyF2)
+	if got := h.f.HintLine(); got != h.f.opts.Hints || !strings.HasPrefix(got, "F2 Save+Close") {
+		t.Fatalf("form hint %q", got)
+	}
 	if fi := h.field("doc"); fi.State != Value || fi.Value != "{\n}" {
 		t.Fatalf("editor: %+v", fi)
 	}

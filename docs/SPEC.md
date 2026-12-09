@@ -632,7 +632,7 @@ Validation: none on the client. On a server error the form stays open, `Dialect.
 
 Lookup window: a grid of the referenced table with all columns, a filter line (quick search, server-side, limited), lazy loading. Enter selects. A composite foreign key fills all its fields at once.
 
-Keys in the form: save; save and open a new empty form; cancel.
+Keys in the form: save; save and open a new empty form; cancel. In the multi-line editor F2/F4 only apply the text to the field and close the editor (Esc discards); the record is saved by a further F2 in the form. The hint line at the bottom shows the keys of the active window (form, editor, lookup, ENUM list, discard question); a custom `Options.Hints` replaces only the form-level line.
 
 ## 12. Transactions and safety
 
