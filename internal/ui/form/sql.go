@@ -170,19 +170,82 @@ func BuildUpdate(d dialect.Dialect, t *meta.Table, fields []FieldState, key []Ke
 	if len(set) == 0 {
 		return "", nil, ErrNoChanges
 	}
+	where, err := buildWhere(d, t, key, &args)
+	if err != nil {
+		return "", nil, err
+	}
+	return "UPDATE " + d.Qualify(t.Path) + " SET " + strings.Join(set, ", ") + " WHERE " + where, args, nil
+}
+
+// buildWhere returns the key predicate of a record, appending the key
+// values to args (placeholders continue after the existing arguments).
+func buildWhere(d dialect.Dialect, t *meta.Table, key []KeyValue, args *[]any) (string, error) {
 	var where []string
 	for _, k := range key {
 		c, err := column(t, k.Column)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
 		if k.Value == nil {
-			return "", nil, fmt.Errorf("key column %s is NULL", c.Name)
+			return "", fmt.Errorf("key column %s is NULL", c.Name)
 		}
-		args = append(args, keyArg(k.Value))
-		where = append(where, d.QuoteIdent(c.Name)+" = "+placeholder(d, len(args)))
+		*args = append(*args, keyArg(k.Value))
+		where = append(where, d.QuoteIdent(c.Name)+" = "+placeholder(d, len(*args)))
 	}
-	return "UPDATE " + d.Qualify(t.Path) + " SET " + strings.Join(set, ", ") + " WHERE " + strings.Join(where, " AND "), args, nil
+	return strings.Join(where, " AND "), nil
+}
+
+// Expectation is one column an UPDATE sets: its name and the new value as
+// text (Null = NULL), compared against what a SELECT returns.
+type Expectation struct {
+	Column string
+	Kind   Kind
+	Null   bool
+	Value  string
+}
+
+// BuildCheck returns the SELECT that reads back the columns BuildUpdate
+// sets from the record with the same key, and the expected new values.
+func BuildCheck(d dialect.Dialect, t *meta.Table, fields []FieldState, key []KeyValue) (string, []any, []Expectation, error) {
+	if t == nil {
+		return "", nil, nil, errors.New("no table metadata")
+	}
+	var cols []string
+	var exp []Expectation
+	for _, f := range fields {
+		c, err := column(t, f.Column)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		kind := FieldKind(t, *c)
+		if !kind.Editable() || !changed(kind, f) {
+			continue
+		}
+		cols = append(cols, d.QuoteIdent(c.Name))
+		exp = append(exp, Expectation{Column: c.Name, Kind: kind, Null: f.State == Null, Value: f.Value})
+	}
+	if len(cols) == 0 {
+		return "", nil, nil, ErrNoChanges
+	}
+	var args []any
+	where, err := buildWhere(d, t, key, &args)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return "SELECT " + strings.Join(cols, ", ") + " FROM " + d.Qualify(t.Path) + " WHERE " + where, args, exp, nil
+}
+
+// Matches reports whether a stored cell equals the expected new value,
+// compared as text the way the form compares original and edited values.
+func (e Expectation) Matches(cell any) bool {
+	if e.Null || cell == nil {
+		return e.Null && cell == nil
+	}
+	s := exec.CellText(cell)
+	if e.Kind == KindBool {
+		return parseBool(s) == parseBool(e.Value)
+	}
+	return s == e.Value
 }
 
 // CanEdit reports whether a record of a table-origin result can be edited

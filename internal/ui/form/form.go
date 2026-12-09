@@ -906,17 +906,87 @@ func (f *Form) afterSave(mode Mode, andNew bool, q string, args []any, n int64, 
 	if f.opts.OnSaved != nil {
 		f.opts.OnSaved(mode, n)
 	}
+	if mode == ModeEdit && n == 0 {
+		f.diagnoseNoChange(andNew)
+		return
+	}
 	if mode == ModeEdit && n != 1 {
 		w := fmt.Sprintf("UPDATE affected %d rows, expected 1", n)
-		if n == 0 {
-			w += " (the record may have been changed or deleted meanwhile, or the new values equal the stored ones)"
-		}
 		f.message(exec.Message{Affected: -1, Returned: -1, Err: errors.New(w)})
 		f.setMsg("WARNING: "+w, f.theme.Error)
 		f.clean = true
 		return
 	}
 	f.finish(andNew)
+}
+
+// diagnoseNoChange explains an UPDATE that affected 0 rows: it reads the
+// record back (same session, same key) and tells whether it is gone,
+// already has the values, or was left unchanged by the server.
+func (f *Form) diagnoseNoChange(andNew bool) {
+	const generic = "UPDATE affected 0 rows, expected 1 (the record may have been changed or deleted meanwhile, or the new values equal the stored ones)"
+	be := f.opts.Backend
+	fail := func(w string) {
+		f.message(exec.Message{Affected: -1, Returned: -1, Err: errors.New(w)})
+		f.setMsg("WARNING: "+w, f.theme.Error)
+		f.clean = true
+	}
+	q, args, exp, err := BuildCheck(be.Dialect(), f.table, f.States(), f.key)
+	if err != nil {
+		fail(generic + "; diagnostic failed: " + err.Error())
+		return
+	}
+	tbl := f.table.Path.Object
+	if f.table.Path.Database != "" {
+		tbl = f.table.Path.Database + "." + tbl
+	}
+	var (
+		res  *exec.Result
+		qerr error
+	)
+	f.busy = true
+	f.setMsg("Checking the record…", f.theme.Dim)
+	f.opts.Async(func() {
+		res, qerr = be.Query(q, args...)
+	}, func() {
+		f.busy = false
+		if f.closed {
+			return
+		}
+		if qerr != nil {
+			fail(generic + "; diagnostic failed: " + qerr.Error())
+			return
+		}
+		if res == nil || res.Len() == 0 {
+			var parts []string
+			for _, k := range f.key {
+				parts = append(parts, fmt.Sprintf("%s = %s", k.Column, exec.CellText(k.Value)))
+			}
+			fail(fmt.Sprintf("UPDATE changed nothing: no record with %s in %s (deleted, or its key was changed meanwhile)", strings.Join(parts, ", "), tbl))
+			return
+		}
+		row := res.Rows()[0]
+		same := len(row) >= len(exp)
+		for i := 0; same && i < len(exp); i++ {
+			same = exp[i].Matches(row[i])
+		}
+		if same {
+			f.message(exec.Message{Affected: -1, Returned: -1, Info: "no change: the record already has these values"})
+			f.finish(andNew)
+			return
+		}
+		w := fmt.Sprintf("UPDATE changed nothing although the record exists and differs: the server rejected the change silently (trigger, rule or row security on %s)", tbl)
+		var names []string
+		for _, tr := range f.table.Triggers {
+			if strings.Contains(strings.ToUpper(tr.Event), "UPDATE") {
+				names = append(names, tr.Name)
+			}
+		}
+		if len(names) > 0 {
+			w += "; UPDATE trigger(s): " + strings.Join(names, ", ")
+		}
+		fail(w)
+	})
 }
 
 // finish closes the form or turns it into an empty new-row form.

@@ -34,6 +34,7 @@ type fakeBackend struct {
 	affected int64
 	gridRes  func(q string, args []any) *exec.Result
 	queryRes *exec.Result
+	queryErr error
 }
 
 func newBackend() *fakeBackend {
@@ -52,6 +53,9 @@ func (b *fakeBackend) Exec(q string, args ...any) (int64, error) {
 
 func (b *fakeBackend) Query(q string, args ...any) (*exec.Result, error) {
 	b.queries = append(b.queries, call{q, args})
+	if b.queryErr != nil {
+		return nil, b.queryErr
+	}
 	if b.queryRes == nil {
 		return exec.NewResult("", nil, nil), nil
 	}
@@ -489,19 +493,19 @@ func TestEditColumnSubset(t *testing.T) {
 func TestEditAffectedNotOne(t *testing.T) {
 	cols, row := editRow()
 	h := newHarness(t, Options{Mode: ModeEdit, Columns: cols, Row: row})
-	h.be.affected = 0
+	h.be.affected = 2
 	h.goTo("code")
 	h.typ("x")
 	h.key(tcell.KeyF2)
 	if h.f.Closed() {
 		t.Fatal("must stay open")
 	}
-	if !strings.Contains(h.draw(), "WARNING: UPDATE affected 0 rows, expected 1") {
+	if !strings.Contains(h.draw(), "WARNING: UPDATE affected 2 rows, expected 1") {
 		t.Fatalf("warning missing:\n%s", h.draw())
 	}
 	var warned bool
 	for _, m := range h.msgs {
-		if m.Err != nil && strings.Contains(m.Err.Error(), "affected 0 rows") {
+		if m.Err != nil && strings.Contains(m.Err.Error(), "affected 2 rows") {
 			warned = true
 		}
 	}
@@ -773,5 +777,100 @@ func TestCursorHiddenOnTextField(t *testing.T) {
 	h.draw()
 	if _, _, visible := h.scr.GetCursor(); visible {
 		t.Fatal("cursor must be hidden on a TEXT field")
+	}
+}
+
+// zeroRows saves "c1x" into code of the record id=5 with the UPDATE
+// reporting 0 rows and the read-back returning rows.
+func zeroRows(t *testing.T, rows []exec.Row, triggers []meta.Trigger) *harness {
+	t.Helper()
+	cols, row := editRow()
+	tbl := itemsTable()
+	tbl.Triggers = triggers
+	h := newHarness(t, Options{Table: tbl, Mode: ModeEdit, Columns: cols, Row: row, BackendLogs: true})
+	h.be.affected = 0
+	h.be.queryRes = exec.NewResult("", []exec.ColumnInfo{{Name: "code"}}, rows)
+	h.goTo("code")
+	h.typ("x")
+	h.key(tcell.KeyF2)
+	return h
+}
+
+func lastErr(h *harness) string {
+	for i := len(h.msgs) - 1; i >= 0; i-- {
+		if h.msgs[i].Err != nil {
+			return h.msgs[i].Err.Error()
+		}
+	}
+	return ""
+}
+
+func TestEditZeroRowsNoRecord(t *testing.T) {
+	h := zeroRows(t, nil, nil)
+	if h.f.Closed() {
+		t.Fatal("must stay open")
+	}
+	want := "UPDATE changed nothing: no record with id = 5 in d.items (deleted, or its key was changed meanwhile)"
+	if got := lastErr(h); got != want {
+		t.Fatalf("log = %q", got)
+	}
+	if !strings.Contains(h.draw(), "WARNING: "+want) {
+		t.Fatalf("form line missing:\n%s", h.draw())
+	}
+	q := h.be.queries[len(h.be.queries)-1]
+	if q.q != "SELECT `code` FROM `d`.`items` WHERE `id` = ?" || !reflect.DeepEqual(q.args, []any{"5"}) {
+		t.Fatalf("diagnostic = %q %v", q.q, q.args)
+	}
+}
+
+func TestEditZeroRowsAlreadyEqual(t *testing.T) {
+	h := zeroRows(t, []exec.Row{{"c1x"}}, nil)
+	if !h.f.Closed() || !reflect.DeepEqual(h.closed, []bool{true}) {
+		t.Fatalf("form must close as saved: %v", h.closed)
+	}
+	if lastErr(h) != "" {
+		t.Fatalf("no error expected: %q", lastErr(h))
+	}
+	var info bool
+	for _, m := range h.msgs {
+		if m.Err == nil && m.Info == "no change: the record already has these values" {
+			info = true
+		}
+	}
+	if !info {
+		t.Fatalf("info missing: %+v", h.msgs)
+	}
+}
+
+func TestEditZeroRowsRejected(t *testing.T) {
+	trg := []meta.Trigger{{Name: "trg_a", Timing: "BEFORE", Event: "UPDATE"}, {Name: "trg_i", Timing: "BEFORE", Event: "INSERT"}, {Name: "trg_b", Timing: "AFTER", Event: "UPDATE"}}
+	h := zeroRows(t, []exec.Row{{"c1"}}, trg)
+	if h.f.Closed() {
+		t.Fatal("must stay open")
+	}
+	want := "UPDATE changed nothing although the record exists and differs: the server rejected the change silently (trigger, rule or row security on d.items); UPDATE trigger(s): trg_a, trg_b"
+	if got := lastErr(h); got != want {
+		t.Fatalf("log = %q", got)
+	}
+	h = zeroRows(t, []exec.Row{{"c1"}}, nil)
+	if got := lastErr(h); strings.Contains(got, "trigger(s)") || !strings.Contains(got, "differs") {
+		t.Fatalf("log = %q", got)
+	}
+}
+
+func TestEditZeroRowsDiagnosticFails(t *testing.T) {
+	cols, row := editRow()
+	h := newHarness(t, Options{Mode: ModeEdit, Columns: cols, Row: row})
+	h.be.affected = 0
+	h.be.queryErr = errors.New("boom")
+	h.goTo("code")
+	h.typ("x")
+	h.key(tcell.KeyF2)
+	got := lastErr(h)
+	if !strings.Contains(got, "UPDATE affected 0 rows, expected 1") || !strings.HasSuffix(got, "diagnostic failed: boom") {
+		t.Fatalf("log = %q", got)
+	}
+	if h.f.Closed() {
+		t.Fatal("must stay open")
 	}
 }
